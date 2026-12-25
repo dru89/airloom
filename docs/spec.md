@@ -31,6 +31,10 @@ Two decisions follow. Popular reads Semble as well as community bookmarks, over 
 | `app.bsky.feed.post` | Shares | Read |
 | `app.bsky.graph.follow` | Follow graph of signed-in accounts | Read |
 
+Install the schemas from their publishers with `@atproto/lex`, and commit the result:
+
+    npx lex install community.lexicon.bookmarks.bookmark com.kipclip.annotation network.cosmik.card
+
 ### Community bookmark
 
 The key is a TID. `subject` (URI) and `createdAt` are required, `tags` is optional, and there is no title. Airloom writes exactly these fields. Other apps have added extra fields such as `title` and `$enriched`; Airloom ignores them.
@@ -52,6 +56,10 @@ Rules:
 - When editing, change only the fields the user edited and keep the rest, since kipclip may have written them.
 - When deleting a save, delete its annotation too, if one exists.
 - kipclip also stores fetched page titles here, so an annotation title is not proof that a person typed it.
+
+### Semble card
+
+Read `content.url`, falling back to `url`. Skip cards whose `type` is not `URL`. Semble's own page metadata is ignored, since page titles come from the page. `createdAt` is optional here; see Timestamps under Sync.
 
 ### Links in a post
 
@@ -76,6 +84,7 @@ Two SQLite files. `index.db` can be deleted and rebuilt at any time. `auth.db` c
 | `share` | `record_uri` and `link_id` as a joint PK, `did`, `original_url`, `created_at`, `indexed_at` |
 | `follow` | `record_uri` PK, `follower_did`, `subject_did` |
 | `sync_cursor` | `stream` PK, `seq`, `updated_at` |
+| `backfill_failure` | `did` and `collection` as a joint PK, `error`, `failed_at` |
 
 **auth.db**: OAuth state, OAuth sessions keyed by DID, and browser sessions.
 
@@ -97,8 +106,14 @@ Everything runs in one Node process using `@bsky/jetstream` against the v2 insta
 
 **Backfill.** Record the current cursor first, then list, then stream from that cursor so nothing falls in the gap.
 
-1. For the three save collections, find repos with `com.atproto.sync.listReposByCollection`, then read each with `com.atproto.repo.listRecords`.
+1. For the three save collections (bookmark, annotation, Semble card), find repos with `com.atproto.sync.listReposByCollection` on the relay `https://relay1.us-west.bsky.network`, then read each from its own PDS with `com.atproto.repo.listRecords`.
 2. For each signed-in account, read its follows, then each followed account's posts from the last 30 days.
+
+Milestone 1 does step 1 only. Step 2 arrives with sign-in and the friends feed.
+
+**Finding an account's PDS and handle.** Fetch the DID document: `https://plc.directory/<did>` for `did:plc`, or `https://<host>/.well-known/did.json` for `did:web`. The PDS is the service whose id ends in `#atproto_pds`, and the handle is the `at://` entry in `alsoKnownAs`. A handle is only a claim until it resolves back to the same DID, so show the DID when it doesn't. Identity events on the stream trigger a refresh.
+
+**Failed repos.** About 5% failed when measured. Try each repo up to three times with increasing delays, then store it in `backfill_failure` and carry on. Retry stored failures on each start and clear them on success. Backfill, rebuild and the CLI report all print how many are outstanding, so a rebuild never loses saves silently.
 
 **Restart.** Resume from the stored cursor. Bluesky's hosted instances keep only 36 hours, so if the cursor is older, run a rebuild instead. Archive replay would also work, but it needs an API token and this dataset is small.
 
@@ -108,7 +123,7 @@ Everything runs in one Node process using `@bsky/jetstream` against the v2 insta
 
 **Shares are kept for 30 days**, live and after a rebuild. Saves are kept indefinitely.
 
-**Timestamps.** `created_at` comes from the client and can be wrong. For ranking and sorting, use the earlier of `created_at` and `indexed_at`.
+**Timestamps.** `created_at` comes from the client and can be wrong. If it is missing, which Semble allows, use the time encoded in the record key (a TID), and skip the record if that fails too. Never fall back to the time we read it, or a backfill would make old saves look new. For ranking and sorting, use the earlier of `created_at` and `indexed_at`.
 
 ## URL normalization
 
@@ -174,7 +189,7 @@ After a successful write, update `index.db` immediately. The same event arriving
 
 - Validate every record against its lexicon and skip invalid ones.
 - Render only `http` and `https` links. Render titles, descriptions, notes and tags as plain text.
-- All server-side requests to addresses that come from the network go through one guarded fetch. That covers web pages and also PDS hosts, since anyone can put any URL in a DID document.
+- All server-side requests to addresses that come from the network go through one guarded fetch. That covers web pages, `did:web` documents, handle lookups, and PDS hosts, since anyone can put any URL in a DID document.
 - Guarded fetch resolves the host, rejects private, loopback and link-local addresses, connects to the address it checked, repeats this on each redirect (3 at most), and limits time to 5 seconds. Page fetches read at most 1 MB and accept only HTML.
 
 ## Stack
@@ -185,7 +200,7 @@ Node 24, TypeScript, Hono, React with Vite, SQLite through `better-sqlite3`, and
 
 Stop after each one and show how to verify it.
 
-1. **Ingest.** Streams, backfill, rebuild, and a CLI that lists recent saves and reports data volume. Done when a rebuild from an empty database matches a second rebuild apart from live changes, a restart resumes from its cursor, and a deleted record disappears.
-2. **Popular.** Endpoint and page, with title fetching. Done when the page shows links with at least two accounts each, and guarded fetch rejects private addresses in tests.
+1. **Ingest.** The saves subscription, guarded fetch, backfill, rebuild, and a CLI that lists recent saves and reports data volume. Done when a rebuild from an empty database matches a second rebuild apart from live changes, a restart resumes from its cursor, a deleted record disappears, failed repos are reported, and guarded fetch rejects private addresses in tests.
+2. **Popular.** Endpoint and page, with title fetching. Done when the page shows links with at least two accounts each, and page fetches obey the size and content-type limits in tests.
 3. **Sign in and save.** Sign in, save, edit a title, delete. Done when a test account's save appears in kipclip with its title, and a write to an account off the allowlist is refused. Needs a test account first.
 4. **Friends feed.** Follows, shares and the page. Done when a post with two links yields two entries, and an unfollow removes that account's links.
