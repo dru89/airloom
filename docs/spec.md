@@ -1,0 +1,191 @@
+# Airloom v1 spec
+
+Status: draft for review. Terms are defined in [GLOSSARY.md](../GLOSSARY.md).
+
+## Goal
+
+Learn what atproto makes possible by building a small del.icio.us-style app. One person runs it on localhost. It has three features: save links, see links from people you follow on Bluesky, and see which links are popular.
+
+Out of scope for v1: private saves, Spaces, Atmosphere Groups, article text extraction, offline reading, deployment and the iOS app. The design keeps room for private saves and iOS where noted.
+
+## What the network looks like
+
+Measured 2026-12-25 from public records. About 5% of repos failed to load, URLs were only roughly normalized, and it was a holiday, so treat these as estimates.
+
+| Saves from | Window | Saves | Accounts | URLs with 2+ accounts |
+|---|---|---|---|---|
+| Community bookmarks | 48 hours | 138 | 20 | 0 |
+| Community bookmarks | 30 days | 1,284 | 80 | 18 |
+| Community, Semble and Margin | 48 hours | 887 | 94 | 33 |
+| Community, Semble and Margin | 7 days | 4,561 | 201 | 231 |
+
+Two decisions follow. Popular reads Semble as well as community bookmarks, over 7 days instead of 48 hours. Margin is left out because it added little. The friends feed includes shares, because few Bluesky users save links in either format.
+
+## Records
+
+| Collection | Use | Access |
+|---|---|---|
+| `community.lexicon.bookmarks.bookmark` | Saves | Read, create, delete |
+| `com.kipclip.annotation` | Saver's title, description, note | Read, create, update, delete |
+| `network.cosmik.card` where `type` is `URL` | Saves from Semble | Read |
+| `app.bsky.feed.post` | Shares | Read |
+| `app.bsky.graph.follow` | Follow graph of signed-in accounts | Read |
+
+### Community bookmark
+
+The key is a TID. `subject` (URI) and `createdAt` are required, `tags` is optional, and there is no title. Airloom writes exactly these fields. Other apps have added extra fields such as `title` and `$enriched`; Airloom ignores them.
+
+### Annotation, and how it joins to a bookmark
+
+An annotation is a separate record in the same account's repo. Its required `subject` is the AT URI of the bookmark, and it has optional `title`, `description`, `note`, `favicon` and `image`.
+
+    at://did:plc:abc/community.lexicon.bookmarks.bookmark/3kxyz   subject: https://example.com/post
+    at://did:plc:abc/com.kipclip.annotation/3kxyz                 subject: at://did:plc:abc/community.lexicon.bookmarks.bookmark/3kxyz
+                                                                  title:   "My title"
+
+Rules:
+
+- **Write with the bookmark's record key.** kipclip looks annotations up by key, not by `subject`. In the live data 98% of annotations share their bookmark's key.
+- **Read by `subject`.** If several annotations name one bookmark, prefer the one with the matching key, then the newest.
+- **Ignore an annotation whose repo differs from its subject's repo.** Otherwise anyone could retitle someone else's save.
+- Write one only when the user types a title or description. When both records are new, create them in one `applyWrites` call.
+- When editing, change only the fields the user edited and keep the rest, since kipclip may have written them.
+- When deleting a save, delete its annotation too, if one exists.
+- kipclip also stores fetched page titles here, so an annotation title is not proof that a person typed it.
+
+### Links in a post
+
+Read links from two places: the external embed card (including one nested beside a quoted post) and link facets in the text. Then:
+
+- Each distinct normalized URL in the post is one share. A card and a facet for the same URL count once.
+- Skip replies, reposts, links inside a quoted post, and links to `bsky.app` or GIF hosts.
+- A post update replaces all of that post's shares. A post delete removes them all.
+
+## Data model
+
+Two SQLite files. `index.db` can be deleted and rebuilt at any time. `auth.db` cannot.
+
+**index.db**
+
+| Table | Columns |
+|---|---|
+| `account` | `did` PK, `handle`, `pds_url`, `status` |
+| `link` | `id` PK, `normalized_url` unique, `page_title`, `page_description`, `fetch_status`, `fetched_at` |
+| `save` | `record_uri` PK, `did`, `link_id`, `source`, `original_url`, `tags` (JSON), `created_at`, `indexed_at`, `space_uri` |
+| `annotation` | `record_uri` PK, `did`, `subject_uri`, `title`, `description`, `note`, `created_at` |
+| `share` | `record_uri` and `link_id` as a joint PK, `did`, `original_url`, `created_at`, `indexed_at` |
+| `follow` | `record_uri` PK, `follower_did`, `subject_did` |
+| `sync_cursor` | `stream` PK, `seq`, `updated_at` |
+
+**auth.db**: OAuth state, OAuth sessions keyed by DID, and browser sessions.
+
+Notes:
+
+- `share` needs the joint key because one post can hold several links. Every other record table is keyed on record URI alone.
+- `annotation` has no foreign key to `save`, because either can arrive first.
+- `space_uri` is null for public records, which is every record in v1. In Spaces each record lives in exactly one space and the space controls access, so this says more than a public/private flag. Every query that serves public data filters on `space_uri IS NULL` from the start.
+- `follow` keeps `record_uri` because a delete event identifies an unfollow only by its record.
+
+## Sync
+
+Everything runs in one Node process using `@bsky/jetstream` against the v2 instances.
+
+**Two subscriptions, each with its own cursor.** Jetstream applies collection and account filters together, so one subscription cannot express both.
+
+1. Saves: the bookmark, annotation and Semble card collections, from every account.
+2. Circle: posts and follows, limited to signed-in accounts and the accounts they follow. Reconnect with a new filter when that set changes. Jetstream caps the filter at 10,000 accounts; past that, log a warning and drop the excess.
+
+**Backfill.** Record the current cursor first, then list, then stream from that cursor so nothing falls in the gap.
+
+1. For the three save collections, find repos with `com.atproto.sync.listReposByCollection`, then read each with `com.atproto.repo.listRecords`.
+2. For each signed-in account, read its follows, then each followed account's posts from the last 30 days.
+
+**Restart.** Resume from the stored cursor. Bluesky's hosted instances keep only 36 hours, so if the cursor is older, run a rebuild instead. Archive replay would also work, but it needs an API token and this dataset is small.
+
+**Rebuild.** `npm run rebuild` deletes `index.db` and runs the backfill. It never opens `auth.db` for writing. Page titles are fetched again as needed.
+
+**Deletes and account status.** Record deletes remove rows. A deleted account loses all its rows. A deactivated, suspended or taken-down account keeps its rows but is hidden from every query until it is active again.
+
+**Shares are kept for 30 days**, live and after a rebuild. Saves are kept indefinitely.
+
+**Timestamps.** `created_at` comes from the client and can be wrong. For ranking and sorting, use the earlier of `created_at` and `indexed_at`.
+
+## URL normalization
+
+One pure function with a table of test cases. It only groups links; people are always sent to an original URL.
+
+- Accept `http` and `https` only. Skip anything else.
+- Treat `http` and `https` as the same, lowercase the host, and drop a leading `www.`, default ports and a trailing slash.
+- Drop known tracking parameters (`utm_*`, `fbclid`, `gclid` and similar). Keep all others, in order.
+- Drop the fragment unless it looks like a route (`#/` or `#!`).
+
+## Titles
+
+A save shows the saver's title, then the page title, then the URL. Popular shows the page title, then the URL. It never shows a saver's title, because that would let one account relabel a link for everyone.
+
+Fetch page titles lazily, for links that are about to be displayed. Backfill brings in thousands of links that nobody will look at.
+
+## Popular
+
+For each link, take each account's most recent save in the last 7 days. Each account contributes `0.5 ^ (age in hours / 48)`. Sum these, require at least two accounts, and sort descending. An account that saved a link through both sources counts once. Window, half-life and minimum are constants in one file.
+
+## Friends feed
+
+Saves and shares by accounts the viewer follows, newest first, grouped by link. Each entry says who saved it and who shared it, and shares link to the Bluesky post.
+
+## Auth and writes
+
+The backend holds all OAuth tokens. The browser gets an HTTP-only session cookie and never sees them. Any atproto account can sign in.
+
+- `@atproto/oauth-client-node` with the localhost development client: `client_id` origin `http://localhost`, redirect to `127.0.0.1`, public client.
+- Open the app at `http://127.0.0.1`, not `localhost`. The callback lands on `127.0.0.1`, and a cookie set on one is not sent to the other.
+- Scopes ([permission spec](https://atproto.com/specs/permission)): `atproto`, `repo:community.lexicon.bookmarks.bookmark?action=create&action=delete` and `repo:com.kipclip.annotation`. The last grants create, update and delete.
+- State-changing requests must have a matching `Origin` header.
+
+**Write allowlist.** `WRITE_ALLOWLIST` lists the DIDs the server may write to, and defaults to empty. All writes go through one function that checks it. During development it holds only a test account.
+
+**What changes later**
+
+| | Localhost | Deployed | iOS |
+|---|---|---|---|
+| Client | Virtual localhost client | Hosted client metadata over HTTPS | Uses the deployed backend |
+| Authentication | Public client | Confidential client with a signing key and JWKS | Same as deployed |
+| Caller's credential | Cookie | Cookie | App session token, sent as a header |
+
+Only the auth module knows about these differences. Routes ask it for the current DID and nothing else.
+
+## API
+
+JSON only, all under `/api`. The web app has no other way in, so iOS can use the same routes.
+
+| Route | Purpose |
+|---|---|
+| `GET /api/popular` | Popular links |
+| `GET /api/feed` | Friends feed |
+| `GET /api/saves` | The viewer's saves |
+| `POST /api/saves` | Save a link: URL, optional tags, title, description |
+| `PATCH /api/saves/:rkey` | Edit the saver's title or description |
+| `DELETE /api/saves/:rkey` | Delete a community save and its annotation |
+| `GET /api/me`, `POST /api/login`, `GET /api/oauth/callback`, `POST /api/logout` | Session |
+
+After a successful write, update `index.db` immediately. The same event arriving on the stream is then a no-op.
+
+## Untrusted input
+
+- Validate every record against its lexicon and skip invalid ones.
+- Render only `http` and `https` links. Render titles, descriptions, notes and tags as plain text.
+- All server-side requests to addresses that come from the network go through one guarded fetch. That covers web pages and also PDS hosts, since anyone can put any URL in a DID document.
+- Guarded fetch resolves the host, rejects private, loopback and link-local addresses, connects to the address it checked, repeats this on each redirect (3 at most), and limits time to 5 seconds. Page fetches read at most 1 MB and accept only HTML.
+
+## Stack
+
+Node 24, TypeScript, Hono, React with Vite, SQLite through `better-sqlite3`, and `@atproto/lex` for lexicon types. One package with `server/`, `web/` and `shared/`. Avoid `@atproto/api` in new code; Bluesky's own SDK has moved to `@atproto/lex`.
+
+## Milestones
+
+Stop after each one and show how to verify it.
+
+1. **Ingest.** Streams, backfill, rebuild, and a CLI that lists recent saves and reports data volume. Done when a rebuild from an empty database matches a second rebuild apart from live changes, a restart resumes from its cursor, and a deleted record disappears.
+2. **Popular.** Endpoint and page, with title fetching. Done when the page shows links with at least two accounts each, and guarded fetch rejects private addresses in tests.
+3. **Sign in and save.** Sign in, save, edit a title, delete. Done when a test account's save appears in kipclip with its title, and a write to an account off the allowlist is refused. Needs a test account first.
+4. **Friends feed.** Follows, shares and the page. Done when a post with two links yields two entries, and an unfollow removes that account's links.
