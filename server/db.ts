@@ -1,0 +1,120 @@
+import { existsSync, rmSync } from 'node:fs'
+import Database from 'better-sqlite3'
+
+export type Db = Database.Database
+
+/** Raise this when the schema changes. A start with an older index.db then rebuilds it. */
+export const SCHEMA_VERSION = 1
+
+const SCHEMA = `
+CREATE TABLE account (
+  did TEXT PRIMARY KEY,
+  handle TEXT,                            -- null unless it resolves back to the DID
+  pds_url TEXT,
+  status TEXT NOT NULL DEFAULT 'active'
+) STRICT;
+
+CREATE TABLE link (
+  id INTEGER PRIMARY KEY,
+  normalized_url TEXT NOT NULL UNIQUE,
+  page_title TEXT,
+  page_description TEXT,
+  fetch_status TEXT,
+  fetched_at TEXT
+) STRICT;
+
+CREATE TABLE save (
+  record_uri TEXT PRIMARY KEY,
+  did TEXT NOT NULL,
+  link_id INTEGER NOT NULL REFERENCES link (id),
+  source TEXT NOT NULL CHECK (source IN ('community', 'semble')),
+  original_url TEXT NOT NULL,
+  tags TEXT NOT NULL,                     -- JSON array
+  created_at TEXT NOT NULL,               -- all times are ISO 8601 in UTC, so they sort as text
+  indexed_at TEXT NOT NULL,
+  space_uri TEXT
+) STRICT;
+CREATE INDEX save_did ON save (did);
+CREATE INDEX save_link ON save (link_id);
+CREATE INDEX save_created ON save (created_at);
+
+CREATE TABLE annotation (
+  record_uri TEXT PRIMARY KEY,
+  did TEXT NOT NULL,
+  subject_uri TEXT NOT NULL,              -- no foreign key: either record can arrive first
+  title TEXT,
+  description TEXT,
+  note TEXT,
+  created_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX annotation_did ON annotation (did);
+CREATE INDEX annotation_subject ON annotation (subject_uri);
+
+CREATE TABLE sync_cursor (
+  stream TEXT PRIMARY KEY,
+  seq INTEGER NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE backfill_failure (
+  did TEXT NOT NULL,
+  collection TEXT NOT NULL,
+  error TEXT NOT NULL,
+  failed_at TEXT NOT NULL,
+  PRIMARY KEY (did, collection)
+) STRICT;
+
+-- Public saves from active accounts, each joined to its annotation. Read saves through this
+-- view so that no query forgets either filter. If several annotations name one save, the one
+-- sharing its record key wins, then the newest.
+CREATE VIEW visible_save AS
+SELECT
+  save.*,
+  min(save.created_at, save.indexed_at) AS saved_at,
+  account.handle,
+  link.normalized_url,
+  link.page_title,
+  annotation.title AS saver_title,
+  annotation.description AS saver_description,
+  annotation.note AS saver_note
+FROM save
+JOIN account ON account.did = save.did AND account.status = 'active'
+JOIN link ON link.id = save.link_id
+LEFT JOIN annotation ON annotation.record_uri = (
+  SELECT a.record_uri FROM annotation a
+  WHERE a.subject_uri = save.record_uri AND a.did = save.did
+  ORDER BY
+    a.record_uri = replace(save.record_uri, '/community.lexicon.bookmarks.bookmark/', '/com.kipclip.annotation/') DESC,
+    a.created_at DESC
+  LIMIT 1
+)
+WHERE save.space_uri IS NULL;
+`
+
+/** Opens an index, creating it if the file is missing. */
+export function openIndex(path: string): Db {
+  const db = new Database(path)
+  db.pragma('journal_mode = WAL')
+  db.pragma('synchronous = NORMAL')
+  const isEmpty = db.prepare('SELECT count(*) FROM sqlite_schema').pluck().get() === 0
+  if (isEmpty) {
+    db.transaction(() => {
+      db.exec(SCHEMA)
+      db.pragma(`user_version = ${SCHEMA_VERSION}`)
+    })()
+  }
+  return db
+}
+
+export function openIndexReadonly(path: string): Db {
+  if (!existsSync(path)) throw new Error(`${path} does not exist yet. Run npm start or npm run rebuild first.`)
+  return new Database(path, { readonly: true })
+}
+
+export function deleteIndex(path: string): void {
+  for (const suffix of ['', '-wal', '-shm']) rmSync(path + suffix, { force: true })
+}
+
+export function now(): string {
+  return new Date().toISOString()
+}

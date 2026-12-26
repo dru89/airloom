@@ -1,0 +1,33 @@
+{
+  "name": "airloom",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server/main.ts",
+    "rebuild": "node server/main.ts --rebuild-only",
+    "cli": "node server/cli.ts",
+    "lexicons": "lex build --clear --lexicons ./lexicons --out ./shared/lexicons --import-ext .ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --experimental-test-module-mocks 'server/**/*.test.ts' 'shared/**/*.test.ts'",
+    "lint": "oxlint"
+  },
+  "dependencies": {
+    "@atproto/lex": "^0.8.5",
+    "@bsky/jetstream": "^2.0.0",
+    "better-sqlite3": "^13.2.0",
+    "ipaddr.js": "^2.5.0",
+    "undici": "^8.14.1"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^24.19.5",
+    "@types/ws": "^8.18.2",
+    "oxlint": "^1.99.0",
+    "oxlint-tsgolint": "^7.1.2000",
+    "typescript": "^7.1.2",
+    "ws": "^8.23.4"
+  }
+}

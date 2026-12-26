@@ -59,7 +59,7 @@ Rules:
 
 ### Semble card
 
-Read `content.url`, falling back to `url`. Skip cards whose `type` is not `URL`. Semble's own page metadata is ignored, since page titles come from the page. `createdAt` is optional here; see Timestamps under Sync.
+Read `content.url`, falling back to `url` if that is not a web link. Skip cards whose `type` is not `URL`. Semble's own page metadata is ignored, since page titles come from the page. `createdAt` is optional here; see Timestamps under Sync.
 
 ### Links in a post
 
@@ -113,17 +113,19 @@ Milestone 1 does step 1 only. Step 2 arrives with sign-in and the friends feed.
 
 **Finding an account's PDS and handle.** Fetch the DID document: `https://plc.directory/<did>` for `did:plc`, or `https://<host>/.well-known/did.json` for `did:web`. The PDS is the service whose id ends in `#atproto_pds`, and the handle is the `at://` entry in `alsoKnownAs`. A handle is only a claim until it resolves back to the same DID, so show the DID when it doesn't. Identity events on the stream trigger a refresh.
 
-**Failed repos.** About 5% failed when measured. Try each repo up to three times with increasing delays, then store it in `backfill_failure` and carry on. Retry stored failures on each start and clear them on success. Backfill, rebuild and the CLI report all print how many are outstanding, so a rebuild never loses saves silently.
+**Failed repos.** About 5% failed when measured. Try each repo up to three times with increasing delays, then store it in `backfill_failure` and carry on. Do not repeat a request the host rejected with a 4xx. When a host answers 429, wait as long as its `Retry-After` asks: up to 5 minutes in a rebuild, but only 10 seconds elsewhere, because waiting holds up the stream. An account its PDS reports as inactive is not a failure; store its status instead. Retry stored failures on each start and clear them on success. Backfill, rebuild and the CLI report all print how many are outstanding, so a rebuild never loses saves silently.
 
-**Restart.** Resume from the stored cursor. Bluesky's hosted instances keep only 36 hours, so if the cursor is older, run a rebuild instead. Archive replay would also work, but it needs an API token and this dataset is small.
+**Restart.** Resume from the stored cursor. Bluesky's hosted instances keep only 36 hours, so if the cursor is older, run a rebuild instead. Also rebuild if Jetstream refuses the cursor or says it is beyond the newest event (`FutureCursor`), since the client would then drop every event as already seen. Sequence numbers belong to one Jetstream host, so the cursor's name includes the host, and changing hosts causes a rebuild. The cursor is written only when a backfill finishes, so an interrupted one starts over. Archive replay would also work, but it needs an API token and this dataset is small.
 
 **Rebuild.** `npm run rebuild` deletes `index.db` and runs the backfill. It never opens `auth.db` for writing. Page titles are fetched again as needed.
 
-**Deletes and account status.** Record deletes remove rows. A deleted account loses all its rows. A deactivated, suspended or taken-down account keeps its rows but is hidden from every query until it is active again.
+**Deletes and account status.** Record deletes remove rows. A deleted account loses all its rows. A deactivated, suspended or taken-down account keeps its rows but is hidden from every query until it is active again. Read its repo again when it returns, because a rebuild while it was away could not.
+
+**Broken streams.** A `sync` event means Jetstream lost track of a repo. If we know the account, list its save collections again and drop the rows that are gone.
 
 **Shares are kept for 30 days**, live and after a rebuild. Saves are kept indefinitely.
 
-**Timestamps.** `created_at` comes from the client and can be wrong. If it is missing, which Semble allows, use the time encoded in the record key (a TID), and skip the record if that fails too. Never fall back to the time we read it, or a backfill would make old saves look new. For ranking and sorting, use the earlier of `created_at` and `indexed_at`.
+**Timestamps.** `created_at` comes from the client and can be wrong. If it is missing, which Semble allows, or not a valid datetime, use the time encoded in the record key (a TID), and skip the record if that fails too. Never fall back to the time we read it, or a backfill would make old saves look new. For ranking and sorting, use the earlier of `created_at` and `indexed_at`.
 
 ## URL normalization
 
@@ -187,7 +189,7 @@ After a successful write, update `index.db` immediately. The same event arriving
 
 ## Untrusted input
 
-- Validate every record against its lexicon and skip invalid ones.
+- Read records leniently. Check only the fields we use, treat a bad one as missing, and skip a record only when what is left can't make a save or an annotation. Many real records break their lexicon in ways that don't matter here, such as a Semble card with a malformed image URL or no `$type` on its `content`. Records we write must still pass full validation.
 - Render only `http` and `https` links. Render titles, descriptions, notes and tags as plain text.
 - All server-side requests to addresses that come from the network go through one guarded fetch. That covers web pages, `did:web` documents, handle lookups, and PDS hosts, since anyone can put any URL in a DID document.
 - Guarded fetch resolves the host, rejects private, loopback and link-local addresses, connects to the address it checked, repeats this on each redirect (3 at most), and limits time to 5 seconds. Page fetches read at most 1 MB and accept only HTML.
