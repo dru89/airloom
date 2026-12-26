@@ -25,6 +25,8 @@ let signingIn: string
 let db: Db | null
 let authDb: ReturnType<typeof openAuthDb>
 let app: ReturnType<typeof createApp>
+/** The signed-in accounts, each time the app says they changed. */
+let viewers: string[][]
 
 mock.method(console, 'warn', () => {})
 mock.method(console, 'error', () => {})
@@ -39,7 +41,9 @@ beforeEach(() => {
   const pages = new PageFetcher(async () => {
     throw new Error('no pages in this test')
   })
-  app = createApp({ getDb: () => db, pages, auth, allowlist: new Set([ALICE]), lookUpAccount: async () => {} })
+  viewers = []
+  const onViewersChanged = () => viewers.push(auth.signedInDids())
+  app = createApp({ getDb: () => db, pages, auth, onViewersChanged, allowlist: new Set([ALICE]), lookUpAccount: async () => {} })
 })
 
 const network: typeof fetch = async (input, init) => {
@@ -187,6 +191,17 @@ test('signs in, and signs out for good', async () => {
   alice.cookies.set('airloom_session', token)
   assert.equal(await alice.me(), null)
   assert.equal(authDb.prepare('SELECT count(*) FROM oauth_session').pluck().get(), 0)
+})
+
+test('the friends feed needs a sign-in, and the circle hears about every one', async () => {
+  const alice = browser()
+  assert.equal((await alice.send('GET', '/api/feed')).status, 401)
+  await alice.signIn()
+  const feed = await alice.send('GET', '/api/feed')
+  assert.equal(feed.status, 200)
+  assert.deepEqual(await feed.json(), { links: [], cursor: null, titlesPending: false, reading: { done: 0, total: 0 } })
+  await alice.send('POST', '/api/logout')
+  assert.deepEqual(viewers, [[ALICE], []])
 })
 
 test('signing out of one browser leaves another signed in', async () => {

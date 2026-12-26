@@ -72,6 +72,7 @@ function stats(db: Db): void {
     `With 2+ accounts:    ${one(`SELECT count(*) FROM (SELECT 1 FROM visible_save WHERE ${since(7)} GROUP BY link_id HAVING count(DISTINCT did) > 1)`)} in the last 7 days`,
   )
   console.log(`Annotations:         ${one('SELECT count(*) FROM annotation')}`)
+  console.log(`Friends feed:        ${one('SELECT count(DISTINCT subject_did) FROM follow')} followed accounts, ${one('SELECT count(*) FROM share')} shares`)
   console.log(`File size:           ${(statSync(INDEX_DB).size / 1_000_000).toFixed(1)} MB`)
   for (const { stream, seq, updated_at } of db.prepare<[], any>('SELECT * FROM sync_cursor').all()) {
     console.log(`Cursor:              ${stream} at ${seq}, saved ${updated_at}`)

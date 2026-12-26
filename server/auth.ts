@@ -107,8 +107,12 @@ export function createAuth(db: Database, options: AuthOptions = {}) {
     /** For server/repo.ts only, which checks the allowlist first. */
     oauthSession: (did: string): Promise<OAuthSession> => client.restore(did),
 
-    hasOAuthSession: (did: string): boolean => db.prepare('SELECT 1 FROM oauth_session WHERE did = ?').get(did) !== undefined,
+    signedInDids: () => signedInDids(db),
   }
+}
+
+export function signedInDids(db: Database): string[] {
+  return db.prepare<[], string>('SELECT did FROM oauth_session').pluck().all()
 }
 
 function read(value: unknown) {

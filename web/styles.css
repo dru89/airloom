@@ -68,17 +68,17 @@ summary { margin-bottom: .5rem; color: var(--faded); font-size: .875rem; cursor:
 .hint { color: var(--faded); font-size: .875rem; }
 [role=alert] { color: var(--madder); }
 
-/* The viewer's saves */
+/* Lists of links: friends and your saves */
 
-.saves { max-width: 40rem; margin: 0; padding: 0; list-style: none; }
-.saves li { margin-bottom: 1.4rem; overflow-wrap: anywhere; }
-.saves strong { font-weight: 600; }
-.saves a span { color: var(--faded); font-size: .875rem; }
-.saves p { margin: .15rem 0; }
-.saves .description { white-space: pre-line; }
-.saves .hint { display: flex; flex-wrap: wrap; gap: 0 .9rem; }
-.saves .hint a { text-decoration: underline; text-underline-offset: .15em; }
-.saves form { margin: .75rem 0; }
+.links { max-width: 40rem; margin: 0; padding: 0; list-style: none; }
+.links li { margin-bottom: 1.4rem; overflow-wrap: anywhere; }
+.links strong { font-weight: 600; }
+.links li > a span { color: var(--faded); font-size: .875rem; }
+.links p { margin: .15rem 0; }
+.links .description { white-space: pre-line; }
+.links .hint { display: flex; flex-wrap: wrap; gap: 0 .9rem; }
+.links .hint a { text-decoration: underline; text-underline-offset: .15em; }
+.links form { margin: .75rem 0; }
 
 /* The loom */
 

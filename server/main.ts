@@ -1,9 +1,10 @@
 import { once } from 'node:events'
 import { createAdaptorServer } from '@hono/node-server'
 import { createApp } from './api.ts'
-import { createAuth } from './auth.ts'
-import { openAuthDb } from './auth-db.ts'
+import { createAuth, signedInDids } from './auth.ts'
+import { openAuthDb, openAuthDbReadonly } from './auth-db.ts'
 import { rebuild, rebuildReason, refreshIncompleteIdentities, retryFailures } from './backfill.ts'
+import { Circle, readCircle, restartCircle } from './circle.ts'
 import { AUTH_DB, HOST, INDEX_DB, ORIGIN, PORT, WRITE_ALLOWLIST } from './config.ts'
 import { loadCursor, SAVES_STREAM } from './cursor.ts'
 import { type Db, openIndex } from './db.ts'
@@ -17,12 +18,13 @@ const pages = new PageFetcher()
 
 async function serveApp() {
   const auth = createAuth(openAuthDb(AUTH_DB))
-  const server = createAdaptorServer({ fetch: createApp({ getDb: () => served, pages, auth }).fetch })
+  const circle = new Circle(auth.signedInDids)
+  const server = createAdaptorServer({ fetch: createApp({ getDb: () => served, pages, auth, onViewersChanged: () => circle.changed() }).fetch })
   server.listen(PORT, HOST)
   await once(server, 'listening') // rejects if the port is taken
   console.log(`Open ${ORIGIN}`)
   console.log(WRITE_ALLOWLIST.size ? `Can write to ${[...WRITE_ALLOWLIST].join(', ')}` : 'WRITE_ALLOWLIST is empty, so nothing can be saved')
-  return server
+  return { server, circle }
 }
 
 async function replaceIndex(old: Db): Promise<Db> {
@@ -48,7 +50,7 @@ async function prepareIndex(): Promise<Db> {
 }
 
 async function run(): Promise<void> {
-  const server = await serveApp()
+  const { server, circle } = await serveApp()
   let db = await prepareIndex()
   let rejections = 0
   while (true) {
@@ -59,7 +61,10 @@ async function run(): Promise<void> {
     const onSignal = () => stop.abort()
     process.once('SIGINT', onSignal).once('SIGTERM', onSignal)
     const startedAt = Date.now()
-    const outcome = await followSaves(db, stop.signal)
+    const circleStop = new AbortController()
+    const circleDone = circle.run(db, circleStop.signal)
+    const outcome = await followSaves(db, stop.signal).finally(() => circleStop.abort())
+    await circleDone // it writes to the index, which is about to be closed or replaced
     process.off('SIGINT', onSignal).off('SIGTERM', onSignal)
 
     if (outcome === 'stopped') {
@@ -80,7 +85,16 @@ async function run(): Promise<void> {
 
 try {
   lockFile(INDEX_DB)
-  if (process.argv.includes('--rebuild-only')) (await rebuild()).close()
+  if (process.argv.includes('--rebuild-only')) {
+    const db = await rebuild()
+    const authDb = openAuthDbReadonly(AUTH_DB)
+    if (authDb) {
+      await restartCircle(db)
+      await readCircle(db, signedInDids(authDb))
+      authDb.close()
+    }
+    db.close()
+  }
   else {
     lockFile(AUTH_DB)
     await run()

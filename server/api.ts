@@ -6,13 +6,14 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { secureHeaders } from 'hono/secure-headers'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type {
-  EditSaveRequest, ErrorResponse, Me, NewSaveRequest, PopularResponse, SavesResponse, SignInRequest, SignInResponse,
+  EditSaveRequest, ErrorResponse, FeedResponse, Me, NewSaveRequest, PopularResponse, SavesResponse, SignInRequest, SignInResponse,
 } from '../shared/api.ts'
 import { ensureAccount, getAccount } from './accounts.ts'
 import { type Auth, SignInCancelledError, UnknownHandleError } from './auth.ts'
 import { refreshIdentity } from './backfill.ts'
 import { HOST, ORIGIN, POPULAR_WINDOW_DAYS, PORT, SESSION_DAYS, WRITE_ALLOWLIST } from './config.ts'
 import type { Db } from './db.ts'
+import { friendsFeed, readingProgress } from './feed.ts'
 import type { PageFetcher } from './pages.ts'
 import { popularLinks } from './popular.ts'
 import { openRepo, WriteNotAllowedError } from './repo.ts'
@@ -37,11 +38,13 @@ export interface AppOptions {
   getDb: () => Db | null
   pages: PageFetcher
   auth: Auth
+  /** Called after an account signs in or out. */
+  onViewersChanged?: () => void
   allowlist?: ReadonlySet<string>
   lookUpAccount?: typeof refreshIdentity
 }
 
-export function createApp({ getDb, pages, auth, allowlist = WRITE_ALLOWLIST, lookUpAccount = refreshIdentity }: AppOptions): Hono {
+export function createApp({ getDb, pages, auth, onViewersChanged = () => {}, allowlist = WRITE_ALLOWLIST, lookUpAccount = refreshIdentity }: AppOptions): Hono {
   const app = new Hono()
   app.use(
     secureHeaders({
@@ -125,6 +128,7 @@ export function createApp({ getDb, pages, auth, allowlist = WRITE_ALLOWLIST, loo
     deleteCookie(c, SIGN_IN_COOKIE, COOKIE)
     try {
       const { token } = await auth.finishSignIn(new URL(c.req.url).searchParams, ticket)
+      onViewersChanged()
       setCookie(c, SESSION_COOKIE, token, { ...COOKIE, maxAge: SESSION_DAYS * 86_400 })
       return c.redirect('/saves')
     } catch (err) {
@@ -138,7 +142,20 @@ export function createApp({ getDb, pages, auth, allowlist = WRITE_ALLOWLIST, loo
     const token = getCookie(c, SESSION_COOKIE)
     deleteCookie(c, SESSION_COOKIE, COOKIE)
     if (token) await auth.signOut(token)
+    onViewersChanged()
     return c.body(null, 204)
+  })
+
+  app.get('/api/feed', (c) => {
+    const did = requireDid(c)
+    const db = index()
+    const { links, cursor } = friendsFeed(db, did, c.req.query('cursor'))
+    return c.json<FeedResponse>({
+      links: links.map(({ url, pageTitle, activity }) => ({ url, pageTitle, activity })),
+      cursor,
+      titlesPending: pages.request(db, links),
+      reading: readingProgress(db, did),
+    })
   })
 
   app.get('/api/saves', (c) => {
@@ -174,7 +191,7 @@ export function createApp({ getDb, pages, auth, allowlist = WRITE_ALLOWLIST, loo
   app.all('/api/*', () => {
     throw new ApiError(404, 'not_found', 'No such route')
   })
-  app.get('/saves', serveStatic({ path: './dist/index.html' }))
+  for (const page of ['/saves', '/friends']) app.get(page, serveStatic({ path: './dist/index.html' }))
   app.use(serveStatic({ root: './dist' }))
 
   app.onError((err, c) => {

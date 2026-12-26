@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, beforeEach, mock, test } from 'node:test'
+import { after, beforeEach, mock, test, type TestContext } from 'node:test'
 import { WebSocketServer } from 'ws'
 import * as realFetch from './guarded-fetch.ts'
 import type { Db } from './db.ts'
@@ -61,10 +61,12 @@ mock.method(console, 'log', () => {})
 mock.method(console, 'warn', () => {})
 
 const { rebuild, rebuildReason, retryFailures, syncRepo } = await import('./backfill.ts')
-const { loadCursor, SAVES_STREAM, saveCursor } = await import('./cursor.ts')
+const { Circle, FOLLOW } = await import('./circle.ts')
+const { CIRCLE_STREAM, loadCursor, SAVES_STREAM, saveCursor } = await import('./cursor.ts')
 const { openIndex } = await import('./db.ts')
 const { resolveIdentity } = await import('./identity.ts')
 const { ANNOTATION, BOOKMARK, CARD } = await import('./records.ts')
+const { POST } = await import('./shares.ts')
 const { followSaves } = await import('./stream.ts')
 
 after(() => {
@@ -289,6 +291,175 @@ test('asks for a rebuild when the cursor is beyond the newest event', async () =
   saveCursor(db, SAVES_STREAM, NEWEST_SEQ + 1)
   jetstream.on('connection', (socket) => socket.send(frame('info', { name: 'FutureCursor' })))
   assert.equal(await followSaves(db, AbortSignal.timeout(5_000)), 'cursor-rejected')
+})
+
+const CAROL = 'did:plc:cccccccccccccccccccccccc'
+const post = (uri: string, createdAt = new Date().toISOString()) => ({ $type: POST, text: '', createdAt, embed: { external: { uri } } })
+const follow = (subject: string) => ({ $type: FOLLOW, subject, createdAt: CREATED })
+const circleFrame = (seq: number, did: string, operation: string, collection: string, rkey: string, record?: unknown) =>
+  frame('commit', { seq, did, time: CREATED, rev: '3n5jn4iw7lb2p', operation, collection, rkey, ...(record ? { cid: 'bafyreib', record } : {}) })
+/** Runs the circle until the returned function or the end of the test stops it. */
+function runCircle(t: TestContext, db: Db, viewers: () => string[]) {
+  const stop = new AbortController()
+  const circle = new Circle(viewers)
+  const running = circle.run(db, stop.signal)
+  const stopCircle = () => (stop.abort(), running)
+  t.after(stopCircle)
+  return { circle, stop: stopCircle }
+}
+const shared = (db: Db) => db.prepare<[], string>('SELECT original_url FROM share ORDER BY original_url').pluck().all()
+
+test('the circle reads follows and posts, then follows changes to both', async (t) => {
+  const old = new Date(Date.now() - 31 * 86_400_000).toISOString()
+  repos[ALICE]![FOLLOW] = { f1: follow(BOB) }
+  // Newest first, as a PDS lists them. The third page must never be asked for.
+  repos[BOB]![POST] = {
+    p4: post('https://example.com/new'), p3: post('https://bsky.app/x'), p2: post('https://example.com/recent'), p1: post('https://example.com/old', old), p0: post('x', old),
+  }
+  repos[CAROL] = { [POST]: { p1: post('https://example.com/carol') } }
+  const postPages: string[] = []
+  hosts['pds.example'] = (url) => {
+    if (url.searchParams.get('collection') === POST && url.searchParams.get('repo') === BOB) postPages.push(url.searchParams.get('cursor') ?? '0')
+    return pds(url)
+  }
+  const asked: URL[] = []
+  let socket: import('ws').WebSocket | undefined
+  jetstream.on('connection', (connected, req) => {
+    const url = new URL(req.url!, 'http://jetstream')
+    if (!url.searchParams.has('dids')) return connected.send(frame('identity', { seq: NEWEST_SEQ, did: BOB, time: CREATED, identity: { did: BOB } }))
+    asked.push(url)
+    socket = connected
+  })
+
+  const db = openIndex(':memory:')
+  let viewers: string[] = []
+  const { circle } = runCircle(t, db, () => viewers)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(loadCursor(db, CIRCLE_STREAM), undefined, 'nothing to do until someone signs in')
+
+  viewers = [ALICE]
+  circle.changed()
+  await until(() => asked.length === 1)
+  assert.deepEqual(shared(db), ['https://example.com/new', 'https://example.com/recent'])
+  assert.deepEqual(postPages, ['0', '2'])
+  assert.equal(asked[0]!.searchParams.get('cursor'), String(NEWEST_SEQ))
+  assert.deepEqual(asked[0]!.searchParams.getAll('dids'), [ALICE, BOB])
+
+  // Posts by the followed account count. Posts by the viewer, and follows by others, do not.
+  socket!.send(circleFrame(501, BOB, 'create', POST, 'p5', post('https://example.com/live')))
+  socket!.send(circleFrame(502, BOB, 'delete', POST, 'p4'))
+  socket!.send(circleFrame(503, ALICE, 'create', POST, 'x', post('https://example.com/own')))
+  socket!.send(circleFrame(504, BOB, 'create', FOLLOW, 'x', follow(CAROL)))
+  await until(() => loadCursor(db, CIRCLE_STREAM)!.seq === 504)
+  assert.equal(db.prepare('SELECT count(*) FROM follow').pluck().get(), 1)
+  assert.deepEqual(shared(db), ['https://example.com/live', 'https://example.com/recent'])
+
+  // A new follow is read, and the stream resumes where it stopped.
+  socket!.send(circleFrame(505, ALICE, 'create', FOLLOW, 'f2', follow(CAROL)))
+  await until(() => asked.length === 2)
+  assert.ok(shared(db).includes('https://example.com/carol'))
+  assert.equal(asked[1]!.searchParams.get('cursor'), '505')
+  assert.deepEqual(asked[1]!.searchParams.getAll('dids'), [ALICE, BOB, CAROL])
+
+  // An unfollow drops their shares.
+  socket!.send(circleFrame(506, ALICE, 'delete', FOLLOW, 'f1'))
+  await until(() => asked.length === 3)
+  assert.deepEqual(shared(db), ['https://example.com/carol'])
+
+  // So does signing out.
+  viewers = []
+  circle.changed()
+  await until(() => shared(db).length === 0)
+})
+
+test('the circle reads everything again when its cursor is too old, and stops while a host is slow', async (t) => {
+  sendTip()
+  repos[ALICE]![FOLLOW] = { f1: follow(BOB) }
+  repos[BOB]![POST] = { p1: post('https://example.com/now') }
+  const db = openIndex(':memory:')
+  saveCursor(db, CIRCLE_STREAM, 200, new Date(Date.now() - 37 * 3_600_000).toISOString())
+  db.prepare('INSERT INTO circle_read VALUES (?, ?)').run(ALICE, FOLLOW) // read before, so only a restart rereads it
+  const first = runCircle(t, db, () => [ALICE])
+  await until(() => shared(db).length === 1)
+  await first.stop()
+
+  db.prepare('DELETE FROM circle_read').run()
+  let waiting = false
+  hosts['pds.example'] = () => {
+    waiting = true
+    throw new realFetch.HttpError('https://pds.example/', { status: 429, body: '', headers: new Headers({ 'retry-after': '200' }) })
+  }
+  const second = runCircle(t, db, () => [ALICE])
+  await until(() => waiting)
+  await second.stop()
+  assert.deepEqual(failures(db), [], 'stopping is not a failure')
+})
+
+test('the circle reads everything again when Jetstream refuses its cursor', async (t) => {
+  sendTip()
+  repos[ALICE]![FOLLOW] = { f1: follow(BOB) }
+  repos[BOB]![POST] = { p1: post('https://example.com/now') }
+  const db = openIndex(':memory:')
+  saveCursor(db, CIRCLE_STREAM, OLDEST_SEQ - 1)
+  db.prepare('INSERT INTO circle_read VALUES (?, ?)').run(ALICE, FOLLOW) // read before, so only a restart rereads it
+  runCircle(t, db, () => [ALICE])
+  await until(() => shared(db).length === 1)
+  assert.equal(loadCursor(db, CIRCLE_STREAM)!.seq, NEWEST_SEQ)
+})
+
+test('the circle reads an account again when it returns, or when Jetstream loses track of it', async (t) => {
+  repos[ALICE]![FOLLOW] = { f1: follow(BOB) }
+  repos[BOB]![POST] = { p1: post('https://example.com/1') }
+  const sockets: import('ws').WebSocket[] = []
+  jetstream.on('connection', (socket) => sockets.push(socket))
+  const db = openIndex(':memory:')
+  saveCursor(db, CIRCLE_STREAM, NEWEST_SEQ)
+  runCircle(t, db, () => [ALICE])
+  await until(() => sockets.length === 1)
+
+  repos[BOB]![POST] = { p2: post('https://example.com/2') }
+  sockets[0]!.send(frame('account', { seq: 501, did: BOB, time: CREATED, account: { did: BOB, active: true, seq: 1, time: CREATED } }))
+  await until(() => shared(db)[0] === 'https://example.com/2')
+
+  await until(() => sockets.length === 2)
+  repos[BOB]![POST] = { p3: post('https://example.com/3') }
+  sockets[1]!.send(frame('sync', { seq: 502, did: BOB, time: CREATED, sync: { did: BOB, rev: '3n5jn4iw7lb2p' } }))
+  await until(() => shared(db)[0] === 'https://example.com/3')
+  assert.equal(shared(db).length, 1)
+})
+
+test('the circle records accounts it can’t read, tries them on the next start, and hides inactive ones', async (t) => {
+  sendTip()
+  repos[ALICE]![FOLLOW] = { f1: follow(BOB), f2: follow(CAROL) }
+  repos[BOB]![POST] = { p1: post('https://example.com/bob') }
+  hosts['pds.example'] = (url) => {
+    if (url.pathname.endsWith('getRepoStatus')) return url.searchParams.get('did') === CAROL ? { active: false, status: 'deactivated' } : { active: true }
+    if (url.searchParams.get('collection') === POST) throw httpError(400)
+    return pds(url)
+  }
+  const db = openIndex(':memory:')
+  const isRead = () => db.prepare('SELECT count(*) FROM circle_read').pluck().get() === 3
+  const first = runCircle(t, db, () => [ALICE])
+  await until(isRead)
+  await first.stop()
+  assert.deepEqual(db.prepare('SELECT did, collection FROM backfill_failure').all(), [{ did: BOB, collection: POST }])
+  assert.equal(db.prepare('SELECT status FROM account WHERE did = ?').pluck().get(CAROL), 'deactivated')
+
+  hosts['pds.example'] = pds
+  runCircle(t, db, () => [ALICE])
+  await until(() => shared(db).length === 1)
+  assert.equal(db.prepare('SELECT count(*) FROM backfill_failure').pluck().get(), 0)
+})
+
+test('past the length Jetstream allows, the circle reads everyone and filters here', async () => {
+  const db = openIndex(':memory:')
+  const { createCircleIndexer } = await import('./circle.ts')
+  const add = db.prepare('INSERT INTO follow VALUES (?, ?, ?)')
+  const did = (i: number) => `did:plc:${String(i).padStart(24, 'a')}`
+  for (let i = 0; i < 150; i++) add.run(`f${i}`, ALICE, did(i))
+  assert.equal(createCircleIndexer(db, [ALICE], () => {}).dids!.length, 151)
+  for (let i = 150; i < 300; i++) add.run(`f${i}`, ALICE, did(i))
+  assert.equal(createCircleIndexer(db, [ALICE], () => {}).dids, undefined)
 })
 
 async function until(condition: () => boolean): Promise<void> {

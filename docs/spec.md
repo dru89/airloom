@@ -68,7 +68,7 @@ Read `content.url`, falling back to `url` if that is not a web link. Skip cards 
 Read links from two places: the external embed card (including one nested beside a quoted post) and link facets in the text. Then:
 
 - Each distinct normalized URL in the post is one share. A card and a facet for the same URL count once.
-- Skip replies, reposts, links inside a quoted post, and links to `bsky.app` or GIF hosts.
+- Skip replies, reposts, links inside a quoted post, and links to `bsky.app` or the GIF hosts Bluesky embeds (Tenor, Giphy and Klipy).
 - A post update replaces all of that post's shares. A post delete removes them all.
 
 ## Data model
@@ -85,6 +85,7 @@ Two SQLite files. `index.db` can be deleted and rebuilt at any time. `auth.db` c
 | `annotation` | `record_uri` PK, `did`, `subject_uri`, `title`, `description`, `note`, `created_at` |
 | `share` | `record_uri` and `link_id` as a joint PK, `did`, `original_url`, `created_at`, `indexed_at` |
 | `follow` | `record_uri` PK, `follower_did`, `subject_did` |
+| `circle_read` | `did` and `collection` as a joint PK: whose follows and posts have been read |
 | `sync_cursor` | `stream` PK, `seq`, `updated_at` |
 | `backfill_failure` | `did` and `collection` as a joint PK, `error`, `failed_at` |
 
@@ -104,28 +105,30 @@ Everything runs in one Node process using `@bsky/jetstream` against the v2 insta
 **Two subscriptions, each with its own cursor.** Jetstream applies collection and account filters together, so one subscription cannot express both.
 
 1. Saves: the bookmark, annotation and Semble card collections, from every account.
-2. Circle: posts and follows, limited to signed-in accounts and the accounts they follow. Reconnect with a new filter when that set changes. Jetstream caps the filter at 10,000 accounts; past that, log a warning and drop the excess.
+2. Circle: posts and follows, limited to signed-in accounts and the accounts they follow. When that set changes, stop the stream, read what is missing, and resume from the same cursor with a new filter, so an old listing never overwrites a newer event.
+
+The account filter goes in the URL, and the hosted instances refuse one that is too long: 180 accounts worked and 200 got HTTP 414. The documented cap of 10,000 accounts is out of reach. Past about 165 accounts, read everyone's posts and follows and filter here. Measured on 2026-12-26, that is about 60 events and 44 KB a second, and 1% of a CPU.
 
 **Backfill.** Record the current cursor first, then list, then stream from that cursor so nothing falls in the gap.
 
 1. For the three save collections (bookmark, annotation, Semble card), find repos with `com.atproto.sync.listReposByCollection` on the relay `https://relay1.us-west.bsky.network`, then read each from its own PDS with `com.atproto.repo.listRecords`.
 2. For each signed-in account, read its follows, then each followed account's posts from the last 30 days.
 
-Milestone 1 does step 1 only. Step 2 arrives with sign-in and the friends feed.
+Step 2 runs whenever someone joins the circle, not just in a rebuild: at sign-in, and on a new follow. `circle_read` records who has been read, so a restart carries on where it stopped. A rebuild reads the circle again too. On 2026-12-26, 740 followed accounts took about 40 seconds. Follows of deleted accounts are common, and show up as failures saying the repo could not be found.
 
 **Finding an account's PDS and handle.** Fetch the DID document: `https://plc.directory/<did>` for `did:plc`, or `https://<host>/.well-known/did.json` for `did:web`. The PDS is the service whose id ends in `#atproto_pds`, and the handle is the `at://` entry in `alsoKnownAs`. A handle is only a claim until it resolves back to the same DID, so show the DID when it doesn't. Identity events on the stream trigger a refresh.
 
 **Failed repos.** About 5% failed when measured. Try each repo up to three times with increasing delays, then store it in `backfill_failure` and carry on. Do not repeat a request the host rejected with a 4xx. When a host answers 429, wait as long as its `Retry-After` asks: up to 5 minutes in a rebuild, but only 10 seconds elsewhere, because waiting holds up the stream. An account its PDS reports as inactive is not a failure; store its status instead. Retry stored failures on each start and clear them on success. Backfill, rebuild and the CLI report all print how many are outstanding, so a rebuild never loses saves silently.
 
-**Restart.** Resume from the stored cursor. Bluesky's hosted instances keep only 36 hours, so if the cursor is older, run a rebuild instead. Also rebuild if Jetstream refuses the cursor or says it is beyond the newest event (`FutureCursor`), since the client would then drop every event as already seen. Sequence numbers belong to one Jetstream host, so the cursor's name includes the host, and changing hosts causes a rebuild. The cursor is written only when a backfill finishes, so an interrupted one starts over. Archive replay would also work, but it needs an API token and this dataset is small.
+**Restart.** Resume from the stored cursor. Bluesky's hosted instances keep only 36 hours, so if the cursor is older, run a rebuild instead. Also rebuild if Jetstream refuses the cursor or says it is beyond the newest event (`FutureCursor`), since the client would then drop every event as already seen. Sequence numbers belong to one Jetstream host, so the cursor's name includes the host, and changing hosts causes a rebuild. The saves cursor is written only when a backfill finishes, so an interrupted one starts over. If only the circle's cursor is bad, only the circle is read again. Archive replay would also work, but it needs an API token and this dataset is small.
 
-**Rebuild.** `npm run rebuild` deletes `index.db` and runs the backfill. It never opens `auth.db` for writing. Page titles are fetched again as needed.
+**Rebuild.** `npm run rebuild` deletes `index.db` and runs the backfill. It opens `auth.db` read-only, to learn whose circle to read. Page titles are fetched again as needed.
 
 **Deletes and account status.** Record deletes remove rows. A deleted account loses all its rows. A deactivated, suspended or taken-down account keeps its rows but is hidden from every query until it is active again. Read its repo again when it returns, because a rebuild while it was away could not.
 
 **Broken streams.** A `sync` event means Jetstream lost track of a repo. If we know the account, list its save collections again and drop the rows that are gone.
 
-**Shares are kept for 30 days**, live and after a rebuild. Saves are kept indefinitely.
+**Shares are kept for 30 days**, live and after a rebuild. They are dropped sooner if nobody signed in follows the account any more. Saves are kept indefinitely.
 
 **Timestamps.** `created_at` comes from the client and can be wrong. If it is missing, which Semble allows, or not a valid datetime, use the time encoded in the record key (a TID), and skip the record if that fails too. Never fall back to the time we read it, or a backfill would make old saves look new. For ranking and sorting, use the earlier of `created_at` and `indexed_at`.
 
@@ -162,7 +165,9 @@ Airloom only reads Semble cards, since they also belong to Semble collections. E
 
 ## Friends feed
 
-Saves and shares by accounts the viewer follows, newest first, grouped by link. Each entry says who saved it and who shared it, and shares link to the Bluesky post.
+Saves and shares by accounts the viewer follows, newest first, grouped by link. Each entry says who saved it and who shared it, and shares link to the Bluesky post. An account counts once as a saver and once as a sharer, at its latest. The viewer's own saves and shares are left out. Like Popular, it shows the page title and never a saver's.
+
+While the followed accounts are still being read, the page shows what it has and how far along it is.
 
 ## Auth and writes
 
@@ -195,7 +200,7 @@ JSON only, all under `/api`. The web app has no other way in, so iOS can use the
 | Route | Purpose |
 |---|---|
 | `GET /api/popular` | Popular links. 503 with `index_not_ready` during a rebuild |
-| `GET /api/feed` | Friends feed |
+| `GET /api/feed` | Friends feed, 50 links at a time |
 | `GET /api/saves` | The viewer's saves, newest first, 50 at a time |
 | `POST /api/saves` | Save a link: URL, optional tags, title, description. |
 | `PATCH /api/saves/:rkey` | Edit the saver's title or description |

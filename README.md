@@ -2,7 +2,7 @@
 
 Social link saving on [atproto](https://atproto.com). Save links to your own repo, see links from people you follow on Bluesky, and see what's popular across the network.
 
-**Status: milestone 3 of 4.** Airloom collects saves from the network, shows the week's popular links, and lets you sign in to save, edit and delete your own. There is no friends feed yet. The design is in [docs/spec.md](docs/spec.md) and the terms are in [GLOSSARY.md](GLOSSARY.md).
+**Status: all four v1 milestones are built.** Airloom collects saves from the network, shows the week's popular links, lets you sign in to save, edit and delete your own, and shows links saved or shared by the accounts you follow. The design is in [docs/spec.md](docs/spec.md) and the terms are in [GLOSSARY.md](GLOSSARY.md).
 
 ## Setup
 
@@ -13,7 +13,7 @@ You will need Node 24 or later.
 
 Then open http://127.0.0.1:3000. The page shows a message until the index is ready.
 
-The first start reads every save on the network into `index.db`, which takes a few minutes, then follows new ones until you press Ctrl-C. Later starts resume where the last one stopped, or rebuild if that was more than 36 hours ago. This only reads public data and needs no account.
+The first start reads every save on the network into `index.db`, which takes a few minutes, then follows new ones until you press Ctrl-C. Later starts resume where the last one stopped, or rebuild if that was more than 36 hours ago or the database layout has changed. This only reads public data and needs no account.
 
 In another terminal:
 
@@ -36,5 +36,7 @@ Saving a link writes a real, public record, even when Airloom runs on localhost,
     cp .env.example .env
 
 Put the test account's DID in `WRITE_ALLOWLIST` and restart. Then open http://127.0.0.1:3000/saves and sign in. Use `127.0.0.1`, not `localhost`, or the sign-in is lost.
+
+The Friends page needs only a sign-in, not a place on that list. The first visit reads the last 30 days of posts from everyone you follow, which takes a minute or so for several hundred accounts.
 
 `auth.db` holds your sign-ins, including tokens that can write to your account. Keep it private. If you delete it, sign in again.

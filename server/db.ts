@@ -4,7 +4,7 @@ import Database from 'better-sqlite3'
 export type Db = Database.Database
 
 /** Raise this when the schema changes. A start with an older index.db then rebuilds it. */
-export const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 2
 
 const SCHEMA = `
 CREATE TABLE account (
@@ -50,6 +50,32 @@ CREATE TABLE annotation (
 CREATE INDEX annotation_did ON annotation (did);
 CREATE INDEX annotation_subject ON annotation (subject_uri);
 
+CREATE TABLE share (
+  record_uri TEXT NOT NULL,
+  link_id INTEGER NOT NULL REFERENCES link (id),
+  did TEXT NOT NULL,
+  original_url TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  indexed_at TEXT NOT NULL,
+  PRIMARY KEY (record_uri, link_id)       -- one post can hold several links
+) STRICT;
+CREATE INDEX share_did ON share (did);
+
+CREATE TABLE follow (
+  record_uri TEXT PRIMARY KEY,            -- all a delete event says about an unfollow
+  follower_did TEXT NOT NULL,
+  subject_did TEXT NOT NULL
+) STRICT;
+CREATE INDEX follow_pair ON follow (follower_did, subject_did);
+CREATE INDEX follow_subject ON follow (subject_did);
+
+-- Follows and posts already read from their repos, so a restart reads only what is missing.
+CREATE TABLE circle_read (
+  did TEXT NOT NULL,
+  collection TEXT NOT NULL,
+  PRIMARY KEY (did, collection)
+) STRICT;
+
 CREATE TABLE sync_cursor (
   stream TEXT PRIMARY KEY,
   seq INTEGER NOT NULL,
@@ -89,6 +115,11 @@ LEFT JOIN annotation ON annotation.record_uri = (
   LIMIT 1
 )
 WHERE save.space_uri IS NULL;
+
+-- Shares from active accounts.
+CREATE VIEW visible_share AS
+SELECT share.*, min(share.created_at, share.indexed_at) AS shared_at, account.handle
+FROM share JOIN account ON account.did = share.did AND account.status = 'active';
 `
 
 /** Opens an index, creating it if the file is missing. */
