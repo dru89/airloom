@@ -2,10 +2,10 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { parseRawRecord } from '@bsky/jetstream'
 import { ensureAccount, getAccount, setAccountStatus, setIdentity } from './accounts.ts'
 import {
-  BACKFILL_CONCURRENCY, DEFAULT_MAX_WAIT_MS, INDEX_DB, REBUILD_MAX_WAIT_MS, RELAY_URL, RETRY_DELAYS_MS,
+  BACKFILL_CONCURRENCY, CURSOR_MAX_AGE_HOURS, DEFAULT_MAX_WAIT_MS, INDEX_DB, REBUILD_MAX_WAIT_MS, RELAY_URL, RETRY_DELAYS_MS,
 } from './config.ts'
-import { currentSeq, SAVES_STREAM, saveCursor } from './cursor.ts'
-import { type Db, deleteIndex, now, openIndex } from './db.ts'
+import { currentSeq, loadCursor, SAVES_STREAM, saveCursor } from './cursor.ts'
+import { type Db, deleteIndex, now, openIndex, SCHEMA_VERSION } from './db.ts'
 import { fetchJson, HttpError } from './guarded-fetch.ts'
 import { resolveIdentity } from './identity.ts'
 import {
@@ -14,6 +14,16 @@ import {
 
 /** A repo over this many pages of one collection is reported as failed. Stops a PDS paging forever. */
 const MAX_PAGES = 1_000
+
+/** Why the stream can't resume from this index, or null if it can. */
+export function rebuildReason(db: Db): string | null {
+  if (db.pragma('user_version', { simple: true }) !== SCHEMA_VERSION) return 'the schema changed'
+  const cursor = loadCursor(db, SAVES_STREAM)
+  if (!cursor) return 'there is no cursor to resume from'
+  const ageHours = (Date.now() - Date.parse(cursor.updated_at)) / 3_600_000
+  if (ageHours > CURSOR_MAX_AGE_HOURS) return `the cursor is ${Math.round(ageHours)} hours old`
+  return null
+}
 
 /** Deletes index.db and reads every save on the network again. */
 export async function rebuild(): Promise<Db> {
@@ -38,7 +48,7 @@ export async function rebuild(): Promise<Db> {
   saveCursor(db, SAVES_STREAM, seq, startedAt)
   const saves = db.prepare('SELECT count(*) FROM save').pluck().get()
   console.log(`Rebuilt with ${saves} saves`)
-  for (const [reason, records] of Map.groupBy(skipped, (reason) => reason)) {
+  for (const [reason, records] of Map.groupBy(skipped, (r) => r)) {
     console.log(`  skipped ${records.length}: ${reason}`)
   }
   reportFailures(db)

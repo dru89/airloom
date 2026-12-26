@@ -22,7 +22,7 @@ In another terminal:
 | `npm run cli failures` | Lists repos that could not be read, and why |
 | `npm run cli compare a.db b.db` | Shows how two indexes differ |
 | `npm run rebuild` | Deletes `index.db` and reads everything again. Stop `npm start` first |
-| `npm test` and `npm run typecheck` | Check the code |
+| `npm run lint`, `npm run typecheck` and `npm test` | Check the code. CI runs all three on every pull request |
 
 Set `INDEX_DB` to use another file. After changing the schemas in `lexicons/`, run `npm run lexicons` to regenerate `shared/lexicons/`.
 

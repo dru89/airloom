@@ -1,18 +1,9 @@
-import { rebuild, refreshIncompleteIdentities, retryFailures } from './backfill.ts'
-import { CURSOR_MAX_AGE_HOURS, INDEX_DB } from './config.ts'
+import { rebuild, rebuildReason, refreshIncompleteIdentities, retryFailures } from './backfill.ts'
+import { INDEX_DB } from './config.ts'
 import { loadCursor, SAVES_STREAM } from './cursor.ts'
-import { type Db, openIndex, SCHEMA_VERSION } from './db.ts'
+import { type Db, openIndex } from './db.ts'
 import { lockIndex } from './lock.ts'
 import { followSaves } from './stream.ts'
-
-function rebuildReason(db: Db): string | null {
-  if (db.pragma('user_version', { simple: true }) !== SCHEMA_VERSION) return 'the schema changed'
-  const cursor = loadCursor(db, SAVES_STREAM)
-  if (!cursor) return 'there is no cursor to resume from'
-  const ageHours = (Date.now() - Date.parse(cursor.updated_at)) / 3_600_000
-  if (ageHours > CURSOR_MAX_AGE_HOURS) return `the cursor is ${Math.round(ageHours)} hours old`
-  return null
-}
 
 /** Opens an index the stream can resume from, rebuilding it if needed. */
 async function prepareIndex(): Promise<Db> {
