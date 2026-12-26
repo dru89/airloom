@@ -1,4 +1,5 @@
 export const INDEX_DB = process.env.INDEX_DB ?? 'index.db'
+export const AUTH_DB = process.env.AUTH_DB ?? 'auth.db'
 
 export const JETSTREAM_URL = process.env.JETSTREAM_URL ?? 'https://jetstream.us-east.bsky.network'
 export const RELAY_URL = process.env.RELAY_URL ?? 'https://relay1.us-west.bsky.network'
@@ -22,6 +23,17 @@ export const DEFAULT_MAX_WAIT_MS = 10_000
 export const HOST = '127.0.0.1'
 export const PORT = Number(process.env.PORT ?? 3000)
 
+/** Where the app is opened. Not localhost: a cookie set on one is not sent to the other. */
+export const ORIGIN = `http://${HOST}:${PORT}`
+
+/** Accounts Airloom may write to. Records are public, so this starts empty. */
+export const WRITE_ALLOWLIST = parseAllowlist(process.env.WRITE_ALLOWLIST ?? '')
+
+/** The atproto spec's limit for sessions of apps that, like this one, can't prove who they are. */
+export const SESSION_DAYS = 14
+
+export const SAVES_PAGE_SIZE = 50
+
 export const POPULAR_WINDOW_DAYS = 7
 export const POPULAR_HALF_LIFE_HOURS = 48
 export const POPULAR_MIN_ACCOUNTS = 2
@@ -31,3 +43,10 @@ export const PAGE_MAX_BYTES = 1_000_000
 export const PAGE_CONCURRENCY = 8
 /** How long to leave a page alone after failing to read it. */
 export const PAGE_RETRY_HOURS = 24
+
+export function parseAllowlist(value: string): ReadonlySet<string> {
+  const dids = value.split(',').map((did) => did.trim()).filter(Boolean)
+  const bad = dids.find((did) => !/^did:(plc|web):\S+$/.test(did))
+  if (bad) throw new Error(`WRITE_ALLOWLIST takes DIDs separated by commas, not "${bad}"`)
+  return new Set(dids)
+}

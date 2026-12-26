@@ -1,0 +1,372 @@
+// Signs in and writes saves against a made-up account server: a PDS that is also its own OAuth
+// server. Nothing here reaches the network.
+import assert from 'node:assert/strict'
+import { beforeEach, mock, test } from 'node:test'
+import type { EditSaveRequest, NewSaveRequest, SavesResponse } from '../shared/api.ts'
+import { createApp } from './api.ts'
+import { createAuth } from './auth.ts'
+import { openAuthDb } from './auth-db.ts'
+import { ORIGIN, parseAllowlist } from './config.ts'
+import { type Db, openIndex } from './db.ts'
+import { PageFetcher } from './pages.ts'
+import { ANNOTATION, BOOKMARK, CARD, putRecord } from './records.ts'
+
+const ALICE = 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa'
+const BOB = 'did:plc:bbbbbbbbbbbbbbbbbbbbbbbb'
+const PDS = 'https://pds.example'
+const HANDLES: Record<string, string> = { 'alice.example': ALICE, 'bob.example': BOB }
+
+type RecordValue = Record<string, unknown>
+/** Every record on the server, by at:// URI. */
+let records: Map<string, RecordValue>
+let writes: string[]
+let rejectTokens: boolean
+let signingIn: string
+let db: Db | null
+let authDb: ReturnType<typeof openAuthDb>
+let app: ReturnType<typeof createApp>
+
+mock.method(console, 'warn', () => {})
+mock.method(console, 'error', () => {})
+
+beforeEach(() => {
+  records = new Map()
+  writes = []
+  rejectTokens = false
+  db = openIndex(':memory:')
+  authDb = openAuthDb(':memory:')
+  const auth = createAuth(authDb, { fetch: network, resolveHandle: async (handle) => HANDLES[handle] ?? null })
+  const pages = new PageFetcher(async () => {
+    throw new Error('no pages in this test')
+  })
+  app = createApp({ getDb: () => db, pages, auth, allowlist: new Set([ALICE]), lookUpAccount: async () => {} })
+})
+
+const network: typeof fetch = async (input, init) => {
+  const request = new Request(input, init)
+  const url = new URL(request.url)
+  if (url.host === 'plc.directory') {
+    const did = decodeURIComponent(url.pathname.slice(1))
+    return Response.json({
+      id: did,
+      alsoKnownAs: [`at://${Object.keys(HANDLES).find((handle) => HANDLES[handle] === did)}`],
+      service: [{ id: '#atproto_pds', type: 'AtprotoPersonalDataServer', serviceEndpoint: PDS }],
+    })
+  }
+  assert.equal(url.origin, PDS, `unexpected request to ${url}`)
+  switch (url.pathname) {
+    case '/.well-known/oauth-protected-resource':
+      return Response.json({ resource: PDS, authorization_servers: [PDS] })
+    case '/.well-known/oauth-authorization-server':
+      return Response.json({
+        issuer: PDS,
+        authorization_endpoint: `${PDS}/authorize`,
+        token_endpoint: `${PDS}/token`,
+        revocation_endpoint: `${PDS}/revoke`,
+        pushed_authorization_request_endpoint: `${PDS}/par`,
+        require_pushed_authorization_requests: true,
+        client_id_metadata_document_supported: true,
+        authorization_response_iss_parameter_supported: true,
+        dpop_signing_alg_values_supported: ['ES256'],
+        token_endpoint_auth_methods_supported: ['none'],
+        response_types_supported: ['code'],
+        scopes_supported: ['atproto'],
+      })
+    case '/par': {
+      const form = new URLSearchParams(await request.text())
+      signingIn = HANDLES[form.get('login_hint')!]!
+      return Response.json({ request_uri: `urn:state:${form.get('state')}`, expires_in: 300 }, { status: 201 })
+    }
+    case '/token':
+      return Response.json({
+        access_token: 'access', refresh_token: 'refresh', token_type: 'DPoP', expires_in: 3_600, scope: 'atproto', sub: signingIn,
+      })
+    case '/revoke':
+      return Response.json({})
+  }
+  if (rejectTokens) {
+    return Response.json({ error: 'InvalidToken' }, { status: 401, headers: { 'www-authenticate': 'DPoP error="invalid_token"' } })
+  }
+  return xrpc(url, request)
+}
+
+async function xrpc(url: URL, request: Request): Promise<Response> {
+  assert.equal(request.headers.get('authorization'), 'DPoP access')
+  assert.ok(request.headers.get('dpop'))
+  const uriOf = ({ repo, collection, rkey }: Record<string, unknown>) => `at://${String(repo)}/${String(collection)}/${String(rkey)}`
+  const cid = 'bafyreidfayvfuwqa7qlnopdjiqrxzs6blmoeu4rujcjtnci5beludirz2a'
+  const commit = { cid, rev: '3l2222222222a' }
+  const method = url.pathname.replace('/xrpc/', '')
+  if (method === 'com.atproto.repo.getRecord') {
+    const uri = uriOf(Object.fromEntries(url.searchParams))
+    const value = records.get(uri)
+    if (!value) return Response.json({ error: 'RecordNotFound', message: 'No such record' }, { status: 400 })
+    return Response.json({ uri, cid, value })
+  }
+  const body = await request.json()
+  switch (method) {
+    case 'com.atproto.repo.applyWrites': {
+      writes.push(body.writes.map((write: RecordValue) => String(write.$type).split('#')[1]).join('+'))
+      const results = body.writes.map((write: RecordValue) => {
+        const uri = uriOf({ ...write, repo: body.repo })
+        if (String(write.$type).endsWith('#delete')) {
+          assert.ok(records.delete(uri), `deleted ${uri}, which does not exist`)
+          return { $type: 'com.atproto.repo.applyWrites#deleteResult' }
+        }
+        records.set(uri, write.value as RecordValue)
+        return { $type: 'com.atproto.repo.applyWrites#createResult', uri, cid }
+      })
+      return Response.json({ commit, results })
+    }
+    case 'com.atproto.repo.createRecord':
+    case 'com.atproto.repo.putRecord':
+      writes.push(method.split('.').at(-1)!)
+      records.set(uriOf(body), body.record)
+      return Response.json({ uri: uriOf(body), cid, commit })
+  }
+  throw new Error(`Unexpected call to ${method}`)
+}
+
+/** A browser with its own cookies. */
+function browser() {
+  const cookies = new Map<string, string>()
+  async function send(method: string, path: string, body?: unknown, origin = ORIGIN) {
+    const response = await app.request(new URL(path, ORIGIN).href, {
+      method,
+      headers: {
+        cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join('; '),
+        ...(method !== 'GET' && { origin }),
+        ...(body !== undefined && { 'content-type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    for (const cookie of response.headers.getSetCookie()) {
+      const [, name, value] = /^([^=]+)=([^;]*)/.exec(cookie)!
+      assert.match(cookie, /HttpOnly/)
+      assert.match(cookie, /SameSite=Lax/)
+      if (/Max-Age=0/.test(cookie)) cookies.delete(name!)
+      else cookies.set(name!, value!)
+    }
+    return response
+  }
+  return {
+    send,
+    cookies,
+    /** The link the account's server sends the browser back to. */
+    async startSignIn(account: string) {
+      const { url } = await (await send('POST', '/api/login', { account })).json()
+      const state = new URL(url).searchParams.get('request_uri')!.replace('urn:state:', '')
+      return `/api/oauth/callback?${new URLSearchParams({ state, iss: PDS, code: 'code' }).toString()}`
+    },
+    async signIn(account = 'alice.example') {
+      const response = await send('GET', await this.startSignIn(account))
+      assert.equal(response.headers.get('location'), '/saves')
+      return this
+    },
+    save: (input: NewSaveRequest) => send('POST', '/api/saves', input),
+    edit: (rkey: string, input: EditSaveRequest) => send('PATCH', `/api/saves/${rkey}`, input),
+    remove: (rkey: string) => send('DELETE', `/api/saves/${rkey}`),
+    saves: async () => ((await (await send('GET', '/api/saves')).json()) as SavesResponse).saves,
+    me: async () => (await (await send('GET', '/api/me')).json()).account,
+  }
+}
+
+const bookmarkUri = (rkey: string) => `at://${ALICE}/${BOOKMARK}/${rkey}`
+const annotationUri = (rkey: string) => `at://${ALICE}/${ANNOTATION}/${rkey}`
+
+test('signs in, and signs out for good', async () => {
+  const alice = browser()
+  assert.equal(await alice.me(), null)
+  assert.equal((await alice.send('GET', '/api/saves')).status, 401)
+  await alice.signIn('@Alice.example')
+  assert.deepEqual(await alice.me(), { did: ALICE, handle: null, canWrite: true })
+
+  const token = alice.cookies.get('airloom_session')!
+  assert.ok(!JSON.stringify(authDb.prepare('SELECT * FROM browser_session').all()).includes(token), 'the token is stored hashed')
+  assert.equal((await alice.send('POST', '/api/logout')).status, 204)
+  alice.cookies.set('airloom_session', token)
+  assert.equal(await alice.me(), null)
+  assert.equal(authDb.prepare('SELECT count(*) FROM oauth_session').pluck().get(), 0)
+})
+
+test('signing out of one browser leaves another signed in', async () => {
+  const [one, two] = [await browser().signIn(), await browser().signIn()]
+  await one.send('POST', '/api/logout')
+  assert.equal(await one.me(), null)
+  assert.equal((await two.save({ url: 'https://example.com/a' })).status, 201)
+})
+
+test('refuses a sign-in that another browser started', async () => {
+  const link = await browser().startSignIn('bob.example')
+  const victim = browser()
+  assert.equal((await victim.send('GET', link)).headers.get('location'), '/saves?sign-in=failed')
+  await victim.startSignIn('alice.example')
+  assert.equal((await victim.send('GET', link)).headers.get('location'), '/saves?sign-in=failed')
+  assert.equal(await victim.me(), null)
+})
+
+test('says when a handle leads nowhere, and lets a sign-in be cancelled', async () => {
+  const alice = browser()
+  const unknown = await alice.send('POST', '/api/login', { account: 'nobody.example' })
+  assert.equal(unknown.status, 400)
+  assert.equal((await unknown.json()).error, 'unknown_handle')
+  const link = (await alice.startSignIn('alice.example')).replace('code=code', 'error=access_denied')
+  assert.equal((await alice.send('GET', link)).headers.get('location'), '/saves')
+  assert.equal(await alice.me(), null)
+})
+
+test('refuses changes that come from another site', async () => {
+  const alice = await browser().signIn()
+  for (const origin of ['https://evil.example', 'http://localhost:3000', 'null', '']) {
+    const response = await alice.send('POST', '/api/saves', { url: 'https://example.com/' }, origin)
+    assert.equal(response.status, 403, origin)
+  }
+  assert.deepEqual(writes, [])
+})
+
+test('refuses to write to an account off the allowlist', async () => {
+  const uri = `at://${BOB}/${BOOKMARK}/3kaaaaaaaaaaa`
+  records.set(uri, { $type: BOOKMARK, subject: 'https://example.com/', createdAt: '2026-12-01T00:00:00Z' })
+  const bob = await browser().signIn('bob.example')
+  assert.equal((await bob.me()).canWrite, false)
+  for (const response of [
+    await bob.save({ url: 'https://example.com/new' }),
+    await bob.edit('3kaaaaaaaaaaa', { title: 'New' }),
+    await bob.remove('3kaaaaaaaaaaa'),
+  ]) {
+    assert.equal(response.status, 403)
+    assert.equal((await response.json()).error, 'writes_not_allowed')
+  }
+  assert.deepEqual(writes, [])
+  assert.equal(records.size, 1)
+})
+
+test('the allowlist starts empty and takes only DIDs', () => {
+  assert.equal(parseAllowlist('').size, 0)
+  assert.deepEqual([...parseAllowlist(` ${ALICE}, ${BOB} `)], [ALICE, BOB])
+  assert.throws(() => parseAllowlist('alice.example'), /takes DIDs/)
+})
+
+test('saves a link with an annotation under the same key, in one write', async () => {
+  const alice = await browser().signIn()
+  const response = await alice.save({ url: ' https://example.com/a?utm_source=x ', title: 'My title', tags: ['news', ' news', ''] })
+  assert.equal(response.status, 201)
+  const { rkey } = await response.json()
+
+  assert.deepEqual(writes, ['create+create'])
+  const { createdAt, ...bookmark } = records.get(bookmarkUri(rkey))!
+  assert.ok(createdAt)
+  assert.deepEqual(bookmark, { $type: BOOKMARK, subject: 'https://example.com/a?utm_source=x', tags: ['news'] })
+  assert.deepEqual(records.get(annotationUri(rkey)), { $type: ANNOTATION, subject: bookmarkUri(rkey), title: 'My title', createdAt })
+
+  const [save] = await alice.saves()
+  assert.equal(save!.saverTitle, 'My title')
+  assert.equal(save!.rkey, rkey)
+})
+
+test('writes no annotation when nothing was typed', async () => {
+  const alice = await browser().signIn()
+  const { rkey } = await (await alice.save({ url: 'https://example.com/a', title: '  ' })).json()
+  assert.deepEqual(writes, ['create'])
+  await alice.edit(rkey, { title: '' })
+  assert.deepEqual(writes, ['create'])
+  await alice.edit(rkey, { description: 'Worth reading' })
+  assert.equal(records.get(annotationUri(rkey))!.description, 'Worth reading')
+  assert.equal((await alice.saves())[0]!.saverDescription, 'Worth reading')
+})
+
+test('refuses links it can’t save', async () => {
+  const alice = await browser().signIn()
+  for (const input of [{ url: 'javascript:alert(1)' }, { url: 'example.com' }, {}, { url: 'https://example.com/', title: 'x'.repeat(1_001) }]) {
+    assert.equal((await alice.save(input as NewSaveRequest)).status, 400, JSON.stringify(input).slice(0, 50))
+  }
+  assert.deepEqual(writes, [])
+})
+
+test('a link can be saved again, and each save stands alone', async () => {
+  const alice = await browser().signIn()
+  const { rkey } = await (await alice.save({ url: 'https://example.com/a', title: 'First' })).json()
+  assert.equal((await alice.save({ url: 'https://example.com/a?utm_source=x', title: 'Second' })).status, 201)
+  assert.deepEqual((await alice.saves()).map((save) => save.saverTitle), ['Second', 'First'])
+  await alice.remove(rkey)
+  assert.deepEqual((await alice.saves()).map((save) => save.saverTitle), ['Second'])
+})
+
+test('an edit keeps what other apps wrote', async () => {
+  const alice = await browser().signIn()
+  const { rkey } = await (await alice.save({ url: 'https://example.com/a', title: 'Old', description: 'Keep' })).json()
+  const annotation = { ...records.get(annotationUri(rkey))!, note: 'From kipclip', favicon: 'https://example.com/i.png', extra: 1 }
+  records.set(annotationUri(rkey), annotation) // the index has not heard about this
+
+  assert.equal((await alice.edit(rkey, { title: 'New' })).status, 204)
+  assert.deepEqual(records.get(annotationUri(rkey)), { ...annotation, title: 'New' })
+  assert.equal((await alice.saves())[0]!.saverTitle, 'New')
+
+  await alice.edit(rkey, { title: null })
+  const { title: _title, ...untitled } = annotation as RecordValue
+  assert.deepEqual(records.get(annotationUri(rkey)), untitled)
+})
+
+test('an edit reads the annotation from the repo, or else one under another key', async () => {
+  const alice = await browser().signIn()
+  const createdAt = '2026-12-01T00:00:00Z'
+  const { rkey } = await (await alice.save({ url: 'https://example.com/a' })).json()
+  records.set(annotationUri(rkey), { $type: ANNOTATION, subject: bookmarkUri(rkey), note: 'Not indexed yet', createdAt })
+  await alice.edit(rkey, { title: 'New' })
+  assert.equal(records.get(annotationUri(rkey))!.note, 'Not indexed yet')
+
+  const { rkey: second } = await (await alice.save({ url: 'https://example.com/b' })).json()
+  const other = { did: ALICE, collection: ANNOTATION, rkey: '3kzzzzzzzzzzz' } as const
+  const value = { $type: ANNOTATION, subject: bookmarkUri(second), note: 'Other key', createdAt }
+  records.set(annotationUri(other.rkey), value)
+  putRecord(db!, other, value)
+  await alice.edit(second, { title: 'New' })
+  assert.deepEqual(records.get(annotationUri(second)), { ...value, title: 'New' })
+})
+
+test('deleting a save deletes every annotation of it', async () => {
+  const alice = await browser().signIn()
+  const { rkey } = await (await alice.save({ url: 'https://example.com/a', title: 'Mine' })).json()
+  const other = { did: ALICE, collection: ANNOTATION, rkey: '3kzzzzzzzzzzz' } as const
+  const value = { $type: ANNOTATION, subject: bookmarkUri(rkey), title: 'Other key', createdAt: '2026-12-01T00:00:00Z' }
+  records.set(annotationUri(other.rkey), value)
+  putRecord(db!, other, value)
+
+  assert.equal((await alice.remove(rkey)).status, 204)
+  assert.equal(records.size, 0)
+  assert.deepEqual(await alice.saves(), [])
+  assert.equal(db!.prepare('SELECT count(*) FROM annotation').pluck().get(), 0)
+  assert.equal((await alice.remove(rkey)).status, 204, 'deleting twice is fine')
+})
+
+test('lists only the viewer’s saves, a page at a time', async () => {
+  const alice = await browser().signIn()
+  for (let i = 0; i < 55; i++) {
+    // Pairs share a time, so the cursor has to tell them apart.
+    const createdAt = new Date(Date.UTC(2026, 11, 1, 0, Math.floor(i / 2))).toISOString()
+    putRecord(db!, { did: ALICE, collection: CARD, rkey: `k${i}` }, { type: 'URL', content: { url: `https://example.com/${i}` }, createdAt })
+    putRecord(db!, { did: BOB, collection: BOOKMARK, rkey: `k${i}` }, { subject: `https://example.com/${i}`, createdAt })
+  }
+  const first: SavesResponse = await (await alice.send('GET', '/api/saves')).json()
+  const second: SavesResponse = await (await alice.send('GET', `/api/saves?cursor=${encodeURIComponent(first.cursor!)}`)).json()
+  assert.deepEqual([first.saves.length, second.saves.length, second.cursor], [50, 5, null])
+  assert.equal(new Set([...first.saves, ...second.saves].map((save) => save.rkey)).size, 55)
+  assert.ok([...first.saves, ...second.saves].every((save) => save.source === 'semble'))
+})
+
+test('asks for a new sign-in once the account’s server ends the session', async () => {
+  const alice = await browser().signIn()
+  rejectTokens = true
+  const response = await alice.save({ url: 'https://example.com/a' })
+  assert.equal(response.status, 401)
+  assert.equal((await response.json()).error, 'signed_out')
+  assert.equal(await alice.me(), null)
+})
+
+test('a write still succeeds if a rebuild begins before it finishes', async () => {
+  const alice = await browser().signIn()
+  const saving = alice.save({ url: 'https://example.com/a' })
+  setImmediate(() => (db = null))
+  assert.equal((await saving).status, 201)
+  assert.equal((await alice.save({ url: 'https://example.com/b' })).status, 503)
+})

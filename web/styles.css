@@ -21,7 +21,6 @@ body {
 main { max-width: 68rem; margin: 0 auto; padding: 2.5rem 1.5rem 4rem; }
 header { margin-bottom: 2.25rem; }
 header p { margin: 0; color: var(--faded); }
-.brand { color: var(--madder); font-weight: 700; }
 
 h1 {
   margin: .25rem 0;
@@ -35,6 +34,51 @@ h1 {
 a { color: var(--indigo); text-decoration: none; }
 a:visited { color: #6b5a86; }
 :focus-visible { outline: 3px solid var(--weld); outline-offset: 2px; }
+
+nav { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; align-items: baseline; margin-bottom: 1.5rem; }
+nav a, nav a:visited { color: var(--faded); }
+nav a[aria-current] { color: var(--ink); font-weight: 600; }
+nav .brand, nav .brand:visited { color: var(--madder); font-weight: 700; }
+.account { margin-left: auto; color: var(--faded); }
+
+/* Forms */
+
+label { display: block; margin-bottom: .75rem; font-size: .875rem; font-weight: 600; }
+input, textarea {
+  display: block;
+  width: 100%;
+  margin-top: .25rem;
+  padding: .5rem .6rem;
+  border: 1px solid var(--thread);
+  border-radius: .4rem;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 400;
+}
+form button, button.quiet { font: inherit; cursor: pointer; }
+form button:not(.quiet) { padding: .5rem 1rem; border: 0; border-radius: .4rem; background: var(--indigo); color: white; font-weight: 600; }
+button.quiet { padding: 0; border: 0; background: none; color: var(--indigo); text-decoration: underline; text-underline-offset: .15em; }
+button.danger { color: var(--madder); }
+button:disabled { opacity: .6; cursor: default; }
+details { margin-bottom: .75rem; }
+summary { margin-bottom: .5rem; color: var(--faded); font-size: .875rem; cursor: pointer; }
+.card { max-width: 40rem; margin: 0 0 2rem; padding: 1rem; border-radius: .5rem; background: white; overflow-wrap: anywhere; }
+.hint { color: var(--faded); font-size: .875rem; }
+[role=alert] { color: var(--madder); }
+
+/* The viewer's saves */
+
+.saves { max-width: 40rem; margin: 0; padding: 0; list-style: none; }
+.saves li { margin-bottom: 1.4rem; overflow-wrap: anywhere; }
+.saves strong { font-weight: 600; }
+.saves a span { color: var(--faded); font-size: .875rem; }
+.saves p { margin: .15rem 0; }
+.saves .description { white-space: pre-line; }
+.saves .hint { display: flex; flex-wrap: wrap; gap: 0 .9rem; }
+.saves .hint a { text-decoration: underline; text-underline-offset: .15em; }
+.saves form { margin: .75rem 0; }
 
 /* The loom */
 

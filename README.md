@@ -2,7 +2,7 @@
 
 Social link saving on [atproto](https://atproto.com). Save links to your own repo, see links from people you follow on Bluesky, and see what's popular across the network.
 
-**Status: milestone 2 of 4.** Airloom collects saves from the network into SQLite and shows the week's popular links on a web page. There is no sign-in yet. The design is in [docs/spec.md](docs/spec.md) and the terms are in [GLOSSARY.md](GLOSSARY.md).
+**Status: milestone 3 of 4.** Airloom collects saves from the network, shows the week's popular links, and lets you sign in to save, edit and delete your own. There is no friends feed yet. The design is in [docs/spec.md](docs/spec.md) and the terms are in [GLOSSARY.md](GLOSSARY.md).
 
 ## Setup
 
@@ -29,4 +29,12 @@ In another terminal:
 
 Set `INDEX_DB` to use another file, or `PORT` for another port. After changing the schemas in `lexicons/`, run `npm run lexicons` to regenerate `shared/lexicons/`.
 
-Before milestone 3 you also need an atproto account for testing. Saving a link writes a real, public record, even when Airloom runs on localhost, so the server only writes to accounts listed in `WRITE_ALLOWLIST`. That list starts empty.
+## Saving links
+
+Saving a link writes a real, public record, even when Airloom runs on localhost, so use an atproto account made for testing. A second Bluesky account works. The server writes only to accounts you list:
+
+    cp .env.example .env
+
+Put the test account's DID in `WRITE_ALLOWLIST` and restart. Then open http://127.0.0.1:3000/saves and sign in. Use `127.0.0.1`, not `localhost`, or the sign-in is lost.
+
+`auth.db` holds your sign-ins, including tokens that can write to your account. Keep it private. If you delete it, sign in again.

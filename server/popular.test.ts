@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setAccountStatus } from './accounts.ts'
 import { createApp } from './api.ts'
+import { createAuth } from './auth.ts'
+import { openAuthDb } from './auth-db.ts'
+import { ORIGIN } from './config.ts'
 import { type Db, openIndex } from './db.ts'
 import { PageFetcher } from './pages.ts'
 import { popularLinks } from './popular.ts'
@@ -79,8 +82,8 @@ test('the API never shows a saver’s title, and reports pages still being fetch
     const bytes = Buffer.from('<title>The page</title>')
     return { url, status: 200, headers: new Headers({ 'content-type': 'text/html' }), body: '', bytes }
   })
-  const app = createApp(() => db, pages)
-  const get = async () => (await app.request('/api/popular')).json()
+  const app = createApp({ getDb: () => db, pages, auth: createAuth(openAuthDb(':memory:')) })
+  const get = async () => (await app.request(`${ORIGIN}/api/popular`)).json()
 
   const first = await get()
   assert.equal(first.titlesPending, true)
@@ -96,7 +99,7 @@ test('the API never shows a saver’s title, and reports pages still being fetch
 })
 
 test('the API says so while the index is being rebuilt', async () => {
-  const response = await createApp(() => null, new PageFetcher()).request('/api/popular')
+  const response = await createApp({ getDb: () => null, pages: new PageFetcher(), auth: createAuth(openAuthDb(':memory:')) }).request(`${ORIGIN}/api/popular`)
   assert.equal(response.status, 503)
   assert.equal((await response.json()).error, 'index_not_ready')
 })

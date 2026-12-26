@@ -1,10 +1,11 @@
-import { isDatetimeString, isTidString } from '@atproto/lex'
+import { isDatetimeString } from '@atproto/lex'
 import * as annotation from '../shared/lexicons/com/kipclip/annotation.ts'
 import * as bookmark from '../shared/lexicons/community/lexicon/bookmarks/bookmark.ts'
 import * as card from '../shared/lexicons/network/cosmik/card.ts'
 import { ensureAccount } from './accounts.ts'
 import { type Db, now } from './db.ts'
 import { normalizeUrl } from './normalize-url.ts'
+import { tidToMs } from './tid.ts'
 
 export const BOOKMARK = bookmark.$nsid
 export const ANNOTATION = annotation.$nsid
@@ -142,16 +143,6 @@ function text(value: unknown): string | null {
 function recordTime(rkey: string, createdAt: unknown): string | null {
   const ms = isDatetimeString(createdAt) ? Date.parse(createdAt) : tidToMs(rkey)
   return ms === null || Number.isNaN(ms) ? null : new Date(ms).toISOString()
-}
-
-const TID_ALPHABET = '234567abcdefghijklmnopqrstuvwxyz'
-
-/** A TID is a base32 integer: microseconds since 1970, then 10 bits of clock id. */
-function tidToMs(tid: string): number | null {
-  if (!isTidString(tid)) return null
-  let value = 0n
-  for (const char of tid) value = value * 32n + BigInt(TID_ALPHABET.indexOf(char))
-  return Number((value >> 10n) / 1000n)
 }
 
 function putSave(db: Db, ref: RecordRef, save: SaveFields): void {

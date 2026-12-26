@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
-import type { ErrorResponse, PopularResponse } from '../shared/api.ts'
+import type { PopularResponse } from '../shared/api.ts'
+import { ApiError, call, messageOf } from './api.ts'
 
 export type PopularState =
   | { status: 'loading' }
   | { status: 'not-ready' | 'failed'; message: string }
   | { status: 'ready'; data: PopularResponse }
 
-const TITLES_POLL_MS = 1_500
-const REBUILD_POLL_MS = 5_000
+export const TITLES_POLL_MS = 1_500
+export const REBUILD_POLL_MS = 5_000
 
 /** Loads Popular, and asks again while page titles or the index itself are on their way. */
 export function usePopular(): PopularState {
@@ -17,20 +18,14 @@ export function usePopular(): PopularState {
     let timer: ReturnType<typeof setTimeout> | undefined
     const load = async () => {
       try {
-        const response = await fetch('/api/popular', { signal: abort.signal })
-        if (response.status === 503) {
-          const { message } = (await response.json()) as ErrorResponse
-          setState({ status: 'not-ready', message })
-          timer = setTimeout(load, REBUILD_POLL_MS)
-          return
-        }
-        if (!response.ok) throw new Error(String(response.status))
-        const data = (await response.json()) as PopularResponse
+        const data = await call<PopularResponse>('GET', '/api/popular', undefined, abort.signal)
         setState({ status: 'ready', data })
         if (data.titlesPending) timer = setTimeout(load, TITLES_POLL_MS)
-      } catch {
+      } catch (err) {
         if (abort.signal.aborted) return
-        setState({ status: 'failed', message: 'Could not reach Airloom. Check that npm start is running, then reload.' })
+        const notReady = err instanceof ApiError && err.code === 'index_not_ready'
+        setState({ status: notReady ? 'not-ready' : 'failed', message: messageOf(err) })
+        if (notReady) timer = setTimeout(load, REBUILD_POLL_MS)
       }
     }
     void load()

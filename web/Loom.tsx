@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
 import type { PopularLink, PopularSaver } from '../shared/api.ts'
+import { accountName, hostOf, withoutScheme } from './links.ts'
 
 const DAY_MS = 24 * 3_600_000
 const NAMES_SHOWN = 2
@@ -48,7 +49,7 @@ function Thread({ link, place }: { link: PopularLink; place: Place }) {
       <div className="row">
         <div className="link">
           <a href={link.url}>
-            <strong>{link.pageTitle ?? withoutScheme(link.url)}</strong> <span>{new URL(link.url).hostname.replace(/^www\./, '')}</span>
+            <strong>{link.pageTitle ?? withoutScheme(link.url)}</strong> <span>{hostOf(link.url)}</span>
           </a>
           <p>
             {savers.slice(0, NAMES_SHOWN).map(accountName).join(', ')}
@@ -97,14 +98,6 @@ function midnights(now: number, days: number): Date[] {
   })
 }
 
-function accountName({ handle, did }: PopularSaver): string {
-  return handle ? `@${handle}` : `${did.slice(0, 16)}…`
-}
-
 function savedTime({ savedAt }: PopularSaver): string {
   return new Date(savedAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })
-}
-
-function withoutScheme(url: string): string {
-  return url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')
 }

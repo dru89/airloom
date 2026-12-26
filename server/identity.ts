@@ -42,7 +42,7 @@ export function parseDidDocument(did: string, doc: any): { pdsUrl: string; claim
 }
 
 /** The DID a handle points at, by DNS and then by HTTPS, or null if neither answers. */
-async function resolveHandle(handle: string): Promise<string | null> {
+export async function resolveHandle(handle: string): Promise<string | null> {
   try {
     const records = (await dns.resolveTxt(`_atproto.${handle}`)).map((parts) => parts.join(''))
     const dids = records.filter((record) => record.startsWith('did='))

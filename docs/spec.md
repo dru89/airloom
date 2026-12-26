@@ -54,7 +54,9 @@ Rules:
 - **Ignore an annotation whose repo differs from its subject's repo.** Otherwise anyone could retitle someone else's save.
 - Write one only when the user types a title or description. When both records are new, create them in one `applyWrites` call.
 - When editing, change only the fields the user edited and keep the rest, since kipclip may have written them.
-- When deleting a save, delete its annotation too, if one exists.
+- When deleting a save, delete its annotation too, if one exists. Delete any under other keys as well.
+- Before editing or deleting, read the records from the repo, since the index can be a moment behind another app. An edit fails if the annotation changed after it was read.
+- If the only annotation is under another key, an edit copies it to the bookmark's key.
 - kipclip also stores fetched page titles here, so an annotation title is not proof that a person typed it.
 
 ### Semble card
@@ -86,7 +88,7 @@ Two SQLite files. `index.db` can be deleted and rebuilt at any time. `auth.db` c
 | `sync_cursor` | `stream` PK, `seq`, `updated_at` |
 | `backfill_failure` | `did` and `collection` as a joint PK, `error`, `failed_at` |
 
-**auth.db**: OAuth state, OAuth sessions keyed by DID, and browser sessions.
+**auth.db**: OAuth state, OAuth sessions keyed by DID, and browser sessions. Browser tokens are stored hashed. Only one process may open it, because an OAuth refresh token works once.
 
 Notes:
 
@@ -152,7 +154,11 @@ For each link, take each account's most recent save in the last 7 days. Each acc
 
 The page is a loom. Each link is a thread across the window with a dot per account, so you can see why it ranks where it does, and the two most recent accounts are named under the title. Opening a thread lists every account and when it saved the link. This is a starting point, chosen from four layouts on the `prototype/popular-layout` branch.
 
-Undecided: what selecting an account name should do. One idea is to show that account's other saves.
+## The viewer's saves
+
+Newest first, from both sources. An account can save the same link again, and each save stands alone: the page may have changed, and a fresh save returns it to the top. Popular still counts the account once, at its latest save. The grouping of URLs is too rough a guess to refuse a write over.
+
+Airloom only reads Semble cards, since they also belong to Semble collections. Each one links to its page on Semble, where it can be managed.
 
 ## Friends feed
 
@@ -166,8 +172,10 @@ The backend holds all OAuth tokens. The browser gets an HTTP-only session cookie
 - Open the app at `http://127.0.0.1`, not `localhost`. The callback lands on `127.0.0.1`, and a cookie set on one is not sent to the other.
 - Scopes ([permission spec](https://atproto.com/specs/permission)): `atproto`, `repo:community.lexicon.bookmarks.bookmark?action=create&action=delete` and `repo:com.kipclip.annotation`. The last grants create, update and delete.
 - State-changing requests must have a matching `Origin` header.
+- Starting a sign-in sets a short-lived cookie that the callback must match, so a link can't sign you in to someone else's account.
+- Sign-ins last 14 days, the atproto spec's limit for public clients. If the account's server ends the session sooner, the browser is signed out too.
 
-**Write allowlist.** `WRITE_ALLOWLIST` lists the DIDs the server may write to, and defaults to empty. All writes go through one function that checks it. During development it holds only a test account.
+**Write allowlist.** `WRITE_ALLOWLIST` lists the DIDs the server may write to, and defaults to empty. All writes go through one function that checks it. During development it holds only a test account. An account off the list can sign in and look, and the page says why it can't save.
 
 **What changes later**
 
@@ -175,6 +183,7 @@ The backend holds all OAuth tokens. The browser gets an HTTP-only session cookie
 |---|---|---|---|
 | Client | Virtual localhost client | Hosted client metadata over HTTPS | Uses the deployed backend |
 | Authentication | Public client | Confidential client with a signing key and JWKS | Same as deployed |
+| Sign-in lasts | 14 days, the spec's limit for a public client | No fixed limit. Each refresh token up to 180 days | Same as deployed |
 | Caller's credential | Cookie | Cookie | App session token, sent as a header |
 
 Only the auth module knows about these differences. Routes ask it for the current DID and nothing else.
@@ -187,8 +196,8 @@ JSON only, all under `/api`. The web app has no other way in, so iOS can use the
 |---|---|
 | `GET /api/popular` | Popular links. 503 with `index_not_ready` during a rebuild |
 | `GET /api/feed` | Friends feed |
-| `GET /api/saves` | The viewer's saves |
-| `POST /api/saves` | Save a link: URL, optional tags, title, description |
+| `GET /api/saves` | The viewer's saves, newest first, 50 at a time |
+| `POST /api/saves` | Save a link: URL, optional tags, title, description. |
 | `PATCH /api/saves/:rkey` | Edit the saver's title or description |
 | `DELETE /api/saves/:rkey` | Delete a community save and its annotation |
 | `GET /api/me`, `POST /api/login`, `GET /api/oauth/callback`, `POST /api/logout` | Session |
@@ -200,7 +209,7 @@ After a successful write, update `index.db` immediately. The same event arriving
 - Read records leniently. Check only the fields we use, treat a bad one as missing, and skip a record only when what is left can't make a save or an annotation. Many real records break their lexicon in ways that don't matter here, such as a Semble card with a malformed image URL or no `$type` on its `content`. Records we write must still pass full validation.
 - Render only `http` and `https` links. Render titles, descriptions, notes and tags as plain text.
 - All server-side requests to addresses that come from the network go through one guarded fetch. That covers web pages, `did:web` documents, handle lookups, and PDS hosts, since anyone can put any URL in a DID document.
-- Guarded fetch resolves the host, rejects private, loopback and link-local addresses, connects to the address it checked, repeats this on each redirect (3 at most), and limits time to 5 seconds. Page fetches accept only HTML and stop at 1 MB, after decompression. They use what arrived by then, since the title is near the top and many pages are larger.
+- Guarded fetch resolves the host, rejects private, loopback and link-local addresses, connects to the address it checked, repeats this on each redirect (3 at most), and limits time to 5 seconds. Requests that can carry credentials, such as OAuth and writes, never follow a redirect and get 30 seconds, because giving up on a write leaves us unsure whether it happened. Page fetches accept only HTML and stop at 1 MB, after decompression. They use what arrived by then, since the title is near the top and many pages are larger.
 
 ## Stack
 
@@ -214,3 +223,11 @@ Stop after each one and show how to verify it.
 2. **Popular.** Endpoint and page, with title fetching. Done when the page shows links with at least two accounts each, and page fetches obey the size and content-type limits in tests.
 3. **Sign in and save.** Sign in, save, edit a title, delete. Done when a test account's save appears in kipclip with its title, and a write to an account off the allowlist is refused. Needs a test account first.
 4. **Friends feed.** Follows, shares and the page. Done when a post with two links yields two entries, and an unfollow removes that account's links.
+
+## Later
+
+Ideas to come back to, undecided:
+
+- Suggest accounts while a handle is typed at sign-in.
+- One box that searches your saves and saves a link. It says when you already saved it, and still lets you.
+- Selecting an account name shows that account's other saves.
