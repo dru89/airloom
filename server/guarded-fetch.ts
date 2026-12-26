@@ -30,10 +30,15 @@ export interface GuardedResponse {
   status: number
   headers: Headers
   body: string
+  bytes: Buffer
 }
 
 export interface GuardedFetchOptions {
   maxBytes?: number
+  /** Past maxBytes, stop reading and return what arrived instead of failing. */
+  truncate?: boolean
+  /** Fail before reading the body unless its content type is one of these. */
+  contentTypes?: string[]
 }
 
 type ResolveAll = (host: string, callback: (err: Error | null, addresses: LookupAddress[]) => void) => void
@@ -69,7 +74,7 @@ export function createGuardedFetch({
 
   return async function guardedFetch(
     input: string,
-    { maxBytes = DEFAULT_MAX_BYTES }: GuardedFetchOptions = {},
+    { maxBytes = DEFAULT_MAX_BYTES, truncate = false, contentTypes }: GuardedFetchOptions = {},
   ): Promise<GuardedResponse> {
     const signal = AbortSignal.timeout(TIMEOUT_MS)
     let url = new URL(input)
@@ -86,7 +91,7 @@ export function createGuardedFetch({
         dispatcher,
         signal,
         redirect: 'manual',
-        headers: { 'user-agent': 'airloom' },
+        headers: { 'user-agent': 'airloom', ...(contentTypes && { accept: contentTypes.join(', ') }) },
       }).catch((err: unknown) => {
         // fetch hides the reason behind "fetch failed".
         throw err instanceof Error && err.cause instanceof Error ? err.cause : err
@@ -100,24 +105,34 @@ export function createGuardedFetch({
         continue
       }
 
+      const contentType = response.headers.get('content-type')?.split(';', 1)[0]!.trim().toLowerCase()
+      if (contentTypes && !contentTypes.includes(contentType ?? '')) {
+        await response.body?.cancel()
+        throw new Error(`${url.host} sent ${contentType ?? 'no content type'}`)
+      }
+
       const chunks: Uint8Array[] = []
       let size = 0
       for await (const chunk of response.body ?? []) {
         size += chunk.byteLength
-        if (size > maxBytes) throw new Error(`Response from ${url.host} is over ${maxBytes} bytes`)
+        if (size > maxBytes && !truncate) throw new Error(`Response from ${url.host} is over ${maxBytes} bytes`)
         chunks.push(chunk)
+        if (size > maxBytes) break // leaving the loop closes the connection
       }
+      const bytes = Buffer.concat(chunks).subarray(0, maxBytes)
       return {
         url: url.href,
         status: response.status,
         headers: new Headers([...response.headers]),
-        body: Buffer.concat(chunks).toString('utf8'),
+        body: bytes.toString('utf8'),
+        bytes,
       }
     }
   }
 }
 
 export const guardedFetch = createGuardedFetch()
+export type GuardedFetch = typeof guardedFetch
 
 /** Callers must check the shape: the body is whatever the host chose to send. */
 export async function fetchJson(url: string): Promise<unknown> {
