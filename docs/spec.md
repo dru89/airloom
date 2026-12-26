@@ -236,3 +236,4 @@ Ideas to come back to, undecided:
 - Suggest accounts while a handle is typed at sign-in.
 - One box that searches your saves and saves a link. It says when you already saved it, and still lets you.
 - Selecting an account name shows that account's other saves.
+- Selecting a domain shows the links from it: yours, your friends' or everyone's, perhaps starting with whichever list you came from.
