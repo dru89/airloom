@@ -11,7 +11,6 @@ import { newTid } from './tid.ts'
 
 /** Something about the request the person can fix. The message is shown to them. */
 export class InvalidSaveError extends Error {}
-export class AlreadySavedError extends Error {}
 export class SaveNotFoundError extends Error {}
 
 /** Gives the index, or null during a rebuild. Ask again after waiting, since it can be replaced. */
@@ -64,16 +63,14 @@ export function listSaves(db: Db, did: string, cursor?: string): SavesPage {
   }
 }
 
-/** Writes a community bookmark, with an annotation beside it if there is a title or description. */
+/**
+ * Writes a community bookmark, with an annotation beside it if there is a title or description.
+ * Saving a link again is fine: it makes a second save.
+ */
 export async function createSave(repo: Client, getDb: GetDb, input: NewSaveRequest): Promise<string> {
   const did = repo.assertDid
   const url = input.url.trim()
-  const normalized = normalizeUrl(url)
-  if (!normalized) throw new InvalidSaveError('Enter a web address that starts with http:// or https://')
-  const already = getDb()
-    ?.prepare("SELECT 1 FROM visible_save WHERE did = ? AND normalized_url = ? AND source = 'community'")
-    .get(did, normalized)
-  if (already) throw new AlreadySavedError('You already saved this link')
+  if (!normalizeUrl(url)) throw new InvalidSaveError('Enter a web address that starts with http:// or https://')
 
   const rkey = newTid()
   const createdAt = now()

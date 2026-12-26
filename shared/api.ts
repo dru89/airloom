@@ -88,7 +88,6 @@ export interface ErrorResponse {
     | 'unknown_handle'
     | 'signed_out'
     | 'writes_not_allowed'
-    | 'already_saved'
     | 'wrong_origin'
     | 'upstream_failed'
     | 'internal'

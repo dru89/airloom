@@ -16,7 +16,7 @@ import type { Db } from './db.ts'
 import type { PageFetcher } from './pages.ts'
 import { popularLinks } from './popular.ts'
 import { openRepo, WriteNotAllowedError } from './repo.ts'
-import { AlreadySavedError, createSave, deleteSave, editSave, InvalidSaveError, listSaves, SaveNotFoundError } from './saves.ts'
+import { createSave, deleteSave, editSave, InvalidSaveError, listSaves, SaveNotFoundError } from './saves.ts'
 
 const SESSION_COOKIE = 'airloom_session'
 const SIGN_IN_COOKIE = 'airloom_sign_in'
@@ -194,7 +194,6 @@ function toApiError(err: unknown, sessionEnded: () => boolean): ApiError {
     return new ApiError(403, 'writes_not_allowed', 'Airloom is not allowed to write to this account. Add its DID to WRITE_ALLOWLIST.')
   }
   if (err instanceof InvalidSaveError) return new ApiError(400, 'invalid_request', err.message)
-  if (err instanceof AlreadySavedError) return new ApiError(409, 'already_saved', err.message)
   if (err instanceof SaveNotFoundError) return new ApiError(404, 'not_found', err.message)
   // The OAuth client drops a session the account's server no longer accepts.
   if (sessionEnded()) return new ApiError(401, 'signed_out', 'Your sign-in has ended. Sign in again.')

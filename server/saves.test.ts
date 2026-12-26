@@ -189,6 +189,13 @@ test('signs in, and signs out for good', async () => {
   assert.equal(authDb.prepare('SELECT count(*) FROM oauth_session').pluck().get(), 0)
 })
 
+test('signing out of one browser leaves another signed in', async () => {
+  const [one, two] = [await browser().signIn(), await browser().signIn()]
+  await one.send('POST', '/api/logout')
+  assert.equal(await one.me(), null)
+  assert.equal((await two.save({ url: 'https://example.com/a' })).status, 201)
+})
+
 test('refuses a sign-in that another browser started', async () => {
   const link = await browser().startSignIn('bob.example')
   const victim = browser()
@@ -268,15 +275,21 @@ test('writes no annotation when nothing was typed', async () => {
   assert.equal((await alice.saves())[0]!.saverDescription, 'Worth reading')
 })
 
-test('refuses links it can’t save, and ones already saved', async () => {
+test('refuses links it can’t save', async () => {
   const alice = await browser().signIn()
   for (const input of [{ url: 'javascript:alert(1)' }, { url: 'example.com' }, {}, { url: 'https://example.com/', title: 'x'.repeat(1_001) }]) {
     assert.equal((await alice.save(input as NewSaveRequest)).status, 400, JSON.stringify(input).slice(0, 50))
   }
   assert.deepEqual(writes, [])
-  await alice.save({ url: 'https://example.com/a' })
-  assert.equal((await alice.save({ url: 'http://www.example.com/a/' })).status, 409)
-  assert.equal(writes.length, 1)
+})
+
+test('a link can be saved again, and each save stands alone', async () => {
+  const alice = await browser().signIn()
+  const { rkey } = await (await alice.save({ url: 'https://example.com/a', title: 'First' })).json()
+  assert.equal((await alice.save({ url: 'https://example.com/a?utm_source=x', title: 'Second' })).status, 201)
+  assert.deepEqual((await alice.saves()).map((save) => save.saverTitle), ['Second', 'First'])
+  await alice.remove(rkey)
+  assert.deepEqual((await alice.saves()).map((save) => save.saverTitle), ['Second'])
 })
 
 test('an edit keeps what other apps wrote', async () => {

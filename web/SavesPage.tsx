@@ -135,7 +135,9 @@ function Save({ save, canWrite, onChanged }: { save: OwnSave; canWrite: boolean;
       <p className="hint">
         <time dateTime={save.savedAt}>{new Date(save.savedAt).toLocaleDateString([], { dateStyle: 'medium' })}</time>
         {save.tags.map((tag) => <span key={tag}>#{tag}</span>)}
-        {save.source === 'semble' && <span>Saved with Semble, so edit it there</span>}
+        {save.source === 'semble' && (
+          <a href={`https://semble.so/url?id=${encodeURIComponent(save.url)}`}>Manage in Semble</a>
+        )}
         {canWrite && mode === 'view' && (
           <>
             <button className="quiet" onClick={() => setMode('edit')}>Edit</button>

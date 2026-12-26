@@ -154,7 +154,11 @@ For each link, take each account's most recent save in the last 7 days. Each acc
 
 The page is a loom. Each link is a thread across the window with a dot per account, so you can see why it ranks where it does, and the two most recent accounts are named under the title. Opening a thread lists every account and when it saved the link. This is a starting point, chosen from four layouts on the `prototype/popular-layout` branch.
 
-Undecided: what selecting an account name should do. One idea is to show that account's other saves.
+## The viewer's saves
+
+Newest first, from both sources. An account can save the same link again, and each save stands alone: the page may have changed, and a fresh save returns it to the top. Popular still counts the account once, at its latest save. The grouping of URLs is too rough a guess to refuse a write over.
+
+Airloom only reads Semble cards, since they also belong to Semble collections. Each one links to its page on Semble, where it can be managed.
 
 ## Friends feed
 
@@ -179,6 +183,7 @@ The backend holds all OAuth tokens. The browser gets an HTTP-only session cookie
 |---|---|---|---|
 | Client | Virtual localhost client | Hosted client metadata over HTTPS | Uses the deployed backend |
 | Authentication | Public client | Confidential client with a signing key and JWKS | Same as deployed |
+| Sign-in lasts | 14 days, the spec's limit for a public client | No fixed limit. Each refresh token up to 180 days | Same as deployed |
 | Caller's credential | Cookie | Cookie | App session token, sent as a header |
 
 Only the auth module knows about these differences. Routes ask it for the current DID and nothing else.
@@ -192,7 +197,7 @@ JSON only, all under `/api`. The web app has no other way in, so iOS can use the
 | `GET /api/popular` | Popular links. 503 with `index_not_ready` during a rebuild |
 | `GET /api/feed` | Friends feed |
 | `GET /api/saves` | The viewer's saves, newest first, 50 at a time |
-| `POST /api/saves` | Save a link: URL, optional tags, title, description. 409 if this account already has a community save of it |
+| `POST /api/saves` | Save a link: URL, optional tags, title, description. |
 | `PATCH /api/saves/:rkey` | Edit the saver's title or description |
 | `DELETE /api/saves/:rkey` | Delete a community save and its annotation |
 | `GET /api/me`, `POST /api/login`, `GET /api/oauth/callback`, `POST /api/logout` | Session |
@@ -218,3 +223,11 @@ Stop after each one and show how to verify it.
 2. **Popular.** Endpoint and page, with title fetching. Done when the page shows links with at least two accounts each, and page fetches obey the size and content-type limits in tests.
 3. **Sign in and save.** Sign in, save, edit a title, delete. Done when a test account's save appears in kipclip with its title, and a write to an account off the allowlist is refused. Needs a test account first.
 4. **Friends feed.** Follows, shares and the page. Done when a post with two links yields two entries, and an unfollow removes that account's links.
+
+## Later
+
+Ideas to come back to, undecided:
+
+- Suggest accounts while a handle is typed at sign-in.
+- One box that searches your saves and saves a link. It says when you already saved it, and still lets you.
+- Selecting an account name shows that account's other saves.

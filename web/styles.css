@@ -77,6 +77,7 @@ summary { margin-bottom: .5rem; color: var(--faded); font-size: .875rem; cursor:
 .saves p { margin: .15rem 0; }
 .saves .description { white-space: pre-line; }
 .saves .hint { display: flex; flex-wrap: wrap; gap: 0 .9rem; }
+.saves .hint a { text-decoration: underline; text-underline-offset: .15em; }
 .saves form { margin: .75rem 0; }
 
 /* The loom */
