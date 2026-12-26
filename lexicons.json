@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "lexicons": [
+    "com.kipclip.annotation",
+    "community.lexicon.bookmarks.bookmark",
+    "network.cosmik.card"
+  ],
+  "resolutions": {
+    "com.atproto.repo.strongRef": {
+      "uri": "at://did:plc:6msi3pj7krzih5qxqtryxlzw/com.atproto.lexicon.schema/com.atproto.repo.strongRef",
+      "cid": "bafyreifrkdbnkvfjujntdaeigolnrjj3srrs53tfixjhmacclps72qlov4"
+    },
+    "com.kipclip.annotation": {
+      "uri": "at://did:plc:3zzkrrjtsmo7nnwnvhex3auj/com.atproto.lexicon.schema/com.kipclip.annotation",
+      "cid": "bafyreiby575g7ubpt433kla4td2hxddnyujie36dcsrbiq7dqy6eoqu3ce"
+    },
+    "community.lexicon.bookmarks.bookmark": {
+      "uri": "at://did:plc:mtr7qrqtcyseedx3jyr5o7db/com.atproto.lexicon.schema/community.lexicon.bookmarks.bookmark",
+      "cid": "bafyreiby3jhu3arnurt36v56qmcubzr365akbxemzhoymfxhm2hkjtihta"
+    },
+    "network.cosmik.card": {
+      "uri": "at://did:plc:b2p6rujcgpenbtcjposmjuc3/com.atproto.lexicon.schema/network.cosmik.card",
+      "cid": "bafyreiconkh32vcvigthdcgzxgjxnoinwhqdezsmcecddywigmyu6jec5m"
+    },
+    "network.cosmik.defs": {
+      "uri": "at://did:plc:b2p6rujcgpenbtcjposmjuc3/com.atproto.lexicon.schema/network.cosmik.defs",
+      "cid": "bafyreibxaamlrr3ab63igdex5v6s7xffkgrvx7vyzxhe5ghune4p7x4d4m"
+    }
+  }
+}

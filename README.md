@@ -2,10 +2,28 @@
 
 Social link saving on [atproto](https://atproto.com). Save links to your own repo, see links from people you follow on Bluesky, and see what's popular across the network.
 
-**Status: planning.** There is no code yet. The design is in [docs/spec.md](docs/spec.md) and the terms are in [GLOSSARY.md](GLOSSARY.md).
+**Status: milestone 1 of 4.** Airloom collects saves from the network into SQLite and lists them in the terminal. There is no web page or sign-in yet. The design is in [docs/spec.md](docs/spec.md) and the terms are in [GLOSSARY.md](GLOSSARY.md).
 
 ## Setup
 
-You will need Node 24 or later. Install and run steps arrive with milestone 1.
+You will need Node 24 or later.
+
+    npm install
+    npm start
+
+The first start reads every save on the network into `index.db`, which takes a few minutes, then follows new ones until you press Ctrl-C. Later starts resume where the last one stopped, or rebuild if that was more than 36 hours ago. This only reads public data and needs no account.
+
+In another terminal:
+
+| Command | What it does |
+|---|---|
+| `npm run cli recent` | Lists the newest saves |
+| `npm run cli stats` | Reports data volume, stream position and failed repos |
+| `npm run cli failures` | Lists repos that could not be read, and why |
+| `npm run cli compare a.db b.db` | Shows how two indexes differ |
+| `npm run rebuild` | Deletes `index.db` and reads everything again. Stop `npm start` first |
+| `npm test` and `npm run typecheck` | Check the code |
+
+Set `INDEX_DB` to use another file. After changing the schemas in `lexicons/`, run `npm run lexicons` to regenerate `shared/lexicons/`.
 
 Before milestone 3 you also need an atproto account for testing. Saving a link writes a real, public record, even when Airloom runs on localhost, so the server only writes to accounts listed in `WRITE_ALLOWLIST`. That list starts empty.
