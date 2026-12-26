@@ -150,6 +150,10 @@ Fetch page titles lazily, for links that are about to be displayed. Backfill bri
 
 For each link, take each account's most recent save in the last 7 days. Each account contributes `0.5 ^ (age in hours / 48)`. Sum these, require at least two accounts, and sort descending. An account that saved a link through both sources counts once. Window, half-life and minimum are constants in one file. Show the top 50, and link each to the original URL from its most recent save.
 
+The page is a loom. Each link is a thread across the window with a dot per account, so you can see why it ranks where it does, and the two most recent accounts are named under the title. Opening a thread lists every account and when it saved the link. This is a starting point, chosen from four layouts on the `prototype/popular-layout` branch.
+
+Undecided: what selecting an account name should do. One idea is to show that account's other saves.
+
 ## Friends feed
 
 Saves and shares by accounts the viewer follows, newest first, grouped by link. Each entry says who saved it and who shared it, and shares link to the Bluesky post.
