@@ -10,7 +10,7 @@ import {
 import { BACKFILL_CONCURRENCY, JETSTREAM_FILTER_CHARS, REBUILD_MAX_WAIT_MS } from './config.ts'
 import { CIRCLE_STREAM, currentSeq, saveCursor } from './cursor.ts'
 import type { Db } from './db.ts'
-import { resolveIdentity } from './identity.ts'
+import { isDeletedIdentity, resolveIdentity } from './identity.ts'
 import { isObject, recordTime } from './records.ts'
 import { deletePost, POST, pruneShares, putPost, sharesSince } from './shares.ts'
 import { followStream } from './stream.ts'
@@ -168,7 +168,7 @@ async function readCollection(
     })()
   } catch (err) {
     if (options.signal?.aborted) return // stopped, not failed
-    const inactive = pdsUrl ? await inactiveStatus(pdsUrl, did) : null
+    const inactive = isDeletedIdentity(err) ? 'deleted' : pdsUrl ? await inactiveStatus(pdsUrl, did) : null
     if (inactive) {
       setAccountStatus(db, did, inactive)
       clearFailure(db, did, collection)

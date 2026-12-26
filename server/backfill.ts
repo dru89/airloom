@@ -7,7 +7,7 @@ import {
 import { currentSeq, loadCursor, SAVES_STREAM, saveCursor } from './cursor.ts'
 import { type Db, deleteIndex, now, openIndex, SCHEMA_VERSION } from './db.ts'
 import { fetchJson, HttpError } from './guarded-fetch.ts'
-import { resolveIdentity } from './identity.ts'
+import { isDeletedIdentity, resolveIdentity } from './identity.ts'
 import {
   deleteRecord, listRecordUris, putRecord, SAVE_COLLECTIONS, type SaveCollection, type SkipReason,
 } from './records.ts'
@@ -92,7 +92,8 @@ export async function refreshIdentity(db: Db, did: string): Promise<void> {
   try {
     setIdentity(db, did, await resolveIdentity(did))
   } catch (err) {
-    console.warn(`Could not look up ${did}: ${errorMessage(err)}`)
+    if (isDeletedIdentity(err)) setAccountStatus(db, did, 'deleted')
+    else console.warn(`Could not look up ${did}: ${errorMessage(err)}`)
   }
 }
 
@@ -112,7 +113,8 @@ export async function syncRepo(
   try {
     setIdentity(db, did, await withRetries(() => resolveIdentity(did), { maxWaitMs }))
   } catch (err) {
-    for (const collection of collections) recordFailure(db, did, collection, err)
+    if (isDeletedIdentity(err)) setAccountStatus(db, did, 'deleted')
+    else for (const collection of collections) recordFailure(db, did, collection, err)
     return skipped
   }
   const pdsUrl = getAccount(db, did)!.pds_url!

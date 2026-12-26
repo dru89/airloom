@@ -118,7 +118,7 @@ Step 2 runs whenever someone joins the circle, not just in a rebuild: at sign-in
 
 **Finding an account's PDS and handle.** Fetch the DID document: `https://plc.directory/<did>` for `did:plc`, or `https://<host>/.well-known/did.json` for `did:web`. The PDS is the service whose id ends in `#atproto_pds`, and the handle is the `at://` entry in `alsoKnownAs`. A handle is only a claim until it resolves back to the same DID, so show the DID when it doesn't. Identity events on the stream trigger a refresh.
 
-**Failed repos.** About 5% failed when measured. Try each repo up to three times with increasing delays, then store it in `backfill_failure` and carry on. Do not repeat a request the host rejected with a 4xx. When a host answers 429, wait as long as its `Retry-After` asks: up to 5 minutes in a rebuild, but only 10 seconds elsewhere, because waiting holds up the stream. An account its PDS reports as inactive is not a failure; store its status instead. Retry stored failures on each start and clear them on success. Backfill, rebuild and the CLI report all print how many are outstanding, so a rebuild never loses saves silently.
+**Failed repos.** About 5% failed when measured. Try each repo up to three times with increasing delays, then store it in `backfill_failure` and carry on. Do not repeat a request the host rejected with a 4xx. When a host answers 429, wait as long as its `Retry-After` asks: up to 5 minutes in a rebuild, but only 10 seconds elsewhere, because waiting holds up the stream. An account its PDS reports as inactive is not a failure; store its status instead. Nor is a permanently deleted identity, which the relay goes on listing: drop the account, as for a delete event. Retry stored failures on each start and clear them on success. Backfill, rebuild and the CLI report all print how many are outstanding, so a rebuild never loses saves silently.
 
 **Restart.** Resume from the stored cursor. Bluesky's hosted instances keep only 36 hours, so if the cursor is older, run a rebuild instead. Also rebuild if Jetstream refuses the cursor or says it is beyond the newest event (`FutureCursor`), since the client would then drop every event as already seen. Sequence numbers belong to one Jetstream host, so the cursor's name includes the host, and changing hosts causes a rebuild. The saves cursor is written only when a backfill finishes, so an interrupted one starts over. If only the circle's cursor is bad, only the circle is read again. Archive replay would also work, but it needs an API token and this dataset is small.
 
@@ -165,7 +165,7 @@ Airloom only reads Semble cards, since they also belong to Semble collections. E
 
 ## Friends feed
 
-Saves and shares by accounts the viewer follows, newest first, grouped by link. Each entry says who saved it and who shared it, and shares link to the Bluesky post. An account counts once as a saver and once as a sharer, at its latest. The viewer's own saves and shares are left out. Like Popular, it shows the page title and never a saver's.
+Saves and shares by accounts the viewer follows, newest first, grouped by link. Each entry names an account once and says whether it saved the link, posted it or both. "Posted" links to the Bluesky post. Repeat saves and shares collapse to the latest of each. The viewer's own saves and shares are left out. Like Popular, it shows the page title and never a saver's.
 
 While the followed accounts are still being read, the page shows what it has and how far along it is.
 

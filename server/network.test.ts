@@ -60,11 +60,11 @@ mock.module('node:dns/promises', {
 mock.method(console, 'log', () => {})
 mock.method(console, 'warn', () => {})
 
-const { rebuild, rebuildReason, retryFailures, syncRepo } = await import('./backfill.ts')
+const { rebuild, rebuildReason, refreshIncompleteIdentities, retryFailures, syncRepo } = await import('./backfill.ts')
 const { Circle, FOLLOW } = await import('./circle.ts')
 const { CIRCLE_STREAM, loadCursor, SAVES_STREAM, saveCursor } = await import('./cursor.ts')
 const { openIndex } = await import('./db.ts')
-const { resolveIdentity } = await import('./identity.ts')
+const { isDeletedIdentity, resolveIdentity } = await import('./identity.ts')
 const { ANNOTATION, BOOKMARK, CARD } = await import('./records.ts')
 const { POST } = await import('./shares.ts')
 const { followSaves } = await import('./stream.ts')
@@ -119,6 +119,9 @@ function pds(url: URL): unknown {
     cursor: start + 2 < records.length ? String(start + 2) : undefined,
   }
 }
+
+/** What the PLC directory answers for a permanently deleted DID, and for one it never had. */
+const plcError = (message: string) => new realFetch.HttpError('https://plc.directory/', { status: 404, body: JSON.stringify({ message }), headers: new Headers() })
 
 function httpError(status: number) {
   return new realFetch.HttpError('https://pds.example/', { status, body: '', headers: new Headers() })
@@ -449,6 +452,44 @@ test('the circle records accounts it can’t read, tries them on the next start,
   runCircle(t, db, () => [ALICE])
   await until(() => shared(db).length === 1)
   assert.equal(db.prepare('SELECT count(*) FROM backfill_failure').pluck().get(), 0)
+})
+
+test('forgets a permanently deleted identity, but reports one the directory never had', async () => {
+  sendTip()
+  let message = `DID not available: ${BOB}`
+  hosts['plc.directory'] = (url) => {
+    if (url.pathname.slice(1) === BOB) throw plcError(message)
+    return didDocument(url.pathname.slice(1))
+  }
+  let db = await rebuild() // the relay still lists it
+  const known = () => db.prepare('SELECT count(*) FROM account WHERE did = ?').pluck().get(BOB)
+  assert.deepEqual([known(), failures(db)], [0, []])
+
+  // An index from before it was deleted loses it on the next start.
+  db.prepare('INSERT INTO account (did) VALUES (?)').run(BOB)
+  await refreshIncompleteIdentities(db)
+  assert.equal(known(), 0)
+  db.close()
+
+  message = `DID not registered: ${BOB}`
+  db = await rebuild()
+  assert.equal(known(), 1)
+  assert.equal(failures(db).length, 1)
+  assert.equal(isDeletedIdentity(httpError(404)), false)
+  db.close()
+})
+
+test('the circle does not count a followed account with a deleted identity as a failure', async (t) => {
+  sendTip()
+  repos[ALICE]![FOLLOW] = { f1: follow(CAROL) }
+  hosts['plc.directory'] = (url) => {
+    if (url.pathname.slice(1) === CAROL) throw plcError(`DID not available: ${CAROL}`)
+    return didDocument(url.pathname.slice(1))
+  }
+  const db = openIndex(':memory:')
+  runCircle(t, db, () => [ALICE])
+  await until(() => db.prepare('SELECT count(*) FROM circle_read').pluck().get() === 2)
+  assert.deepEqual(failures(db), [])
 })
 
 test('past the length Jetstream allows, the circle reads everyone and filters here', async () => {

@@ -16,7 +16,7 @@ export function FriendsPage() {
     <>
       <header>
         <h1>Friends</h1>
-        <p>Links saved or shared by accounts you follow on Bluesky.</p>
+        <p>Links saved or posted by accounts you follow on Bluesky.</p>
       </header>
       {message && <p role="status">{message}</p>}
       {!pages && !message && <p role="status">Loading…</p>}
@@ -25,7 +25,7 @@ export function FriendsPage() {
           {reading.total > 0 ? `Reading the accounts you follow: ${reading.done} of ${reading.total}` : 'Finding the accounts you follow…'}
         </p>
       )}
-      {links?.length === 0 && !reading && <p>No links yet. They appear here when someone you follow saves or shares one.</p>}
+      {links?.length === 0 && !reading && <p>No links yet. They appear here when someone you follow saves or posts one.</p>}
       <ul className="links">
         {links?.map((link) => <Entry key={link.url} link={link} />)}
       </ul>
@@ -35,34 +35,40 @@ export function FriendsPage() {
 }
 
 function Entry({ link }: { link: FeedLink }) {
+  // Newest first, since the activity is.
+  const accounts = [...Map.groupBy(link.activity, ({ did }) => did).values()]
+  const others = accounts.length - NAMES_SHOWN
   return (
     <li>
       <a href={link.url}>
         <strong>{link.pageTitle ?? withoutScheme(link.url)}</strong> <span>{hostOf(link.url)}</span>
       </a>
       <p className="hint">
-        <Accounts verb="Shared by" activity={link.activity.filter(({ kind }) => kind === 'share')} />
-        <Accounts verb="Saved by" activity={link.activity.filter(({ kind }) => kind === 'save')} />
+        <span>
+          {accounts.slice(0, NAMES_SHOWN).map((activity, i) => (
+            <span key={activity[0]!.did}>
+              {i > 0 && ' · '}
+              <Account activity={activity} />
+            </span>
+          ))}
+          {others > 0 && ` · ${others} more`}
+        </span>
         <time dateTime={link.activity[0]!.at}>{ago(link.activity[0]!.at)}</time>
       </p>
     </li>
   )
 }
 
-function Accounts({ verb, activity }: { verb: string; activity: FeedActivity[] }) {
-  if (activity.length === 0) return null
-  const others = activity.length - NAMES_SHOWN
+/** What one account did with a link: "@someone saved and posted this". */
+function Account({ activity }: { activity: FeedActivity[] }) {
+  const share = activity.find(({ kind }) => kind === 'share')
+  const saved = activity.some(({ kind }) => kind === 'save')
   return (
-    <span>
-      {verb}{' '}
-      {activity.slice(0, NAMES_SHOWN).map((item, i) => (
-        <span key={item.did}>
-          {i > 0 && ', '}
-          {item.postUrl ? <a href={item.postUrl}>{accountName(item)}</a> : accountName(item)}
-        </span>
-      ))}
-      {others > 0 && ` and ${others} more`}
-    </span>
+    <>
+      {accountName(activity[0]!)} {saved && 'saved'}
+      {saved && share && ' and '}
+      {share && <a href={share.postUrl!}>posted</a>} this
+    </>
   )
 }
 

@@ -28,8 +28,8 @@ A public record in which an account deliberately keeps a link. Community bookmar
 _Avoid_: Bookmark (that is one record format), card, post
 
 **Share**:
-A link that appears in an account's own top-level Bluesky post. A post containing three links is three shares.
-_Avoid_: Save, post
+A link that appears in an account's own top-level Bluesky post. A post containing three links is three shares. Pages say an account "posted" a link, because "shared" is easily misread as "saved".
+_Avoid_: Save, post (as a noun for the link)
 
 **Annotation**:
 A companion record that adds a saver's title, description or note to a community bookmark by the same account.

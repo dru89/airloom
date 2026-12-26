@@ -1,7 +1,7 @@
 import { Resolver } from 'node:dns/promises'
 import { isHandleString } from '@atproto/lex'
 import { PLC_URL } from './config.ts'
-import { fetchJson, guardedFetch } from './guarded-fetch.ts'
+import { fetchJson, guardedFetch, HttpError } from './guarded-fetch.ts'
 
 export interface Identity {
   pdsUrl: string
@@ -23,6 +23,14 @@ export function didDocumentUrl(did: string): string {
   const host = /^did:web:([a-zA-Z0-9.-]+)$/.exec(did)?.[1]
   if (host) return `https://${host}/.well-known/did.json`
   throw new Error(`Unsupported DID: ${did}`)
+}
+
+/**
+ * Whether a failed lookup means the identity was permanently deleted. The relay goes on listing
+ * such accounts. The PLC directory also answers 404 for a DID it has never had, with another message.
+ */
+export function isDeletedIdentity(err: unknown): boolean {
+  return err instanceof HttpError && err.status === 404 && err.message.includes('DID not available')
 }
 
 export function parseDidDocument(did: string, doc: any): { pdsUrl: string; claimedHandle: string | null } {
