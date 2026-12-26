@@ -142,9 +142,17 @@ A save shows the saver's title, then the page title, then the URL. Popular shows
 
 Fetch page titles lazily, for links that are about to be displayed. Backfill brings in thousands of links that nobody will look at.
 
+- Use the page's `og:title`, then its `<title>`. The first usually leaves out the site's name.
+- The API answers at once with the titles it has and sets `titlesPending`, so a slow page never holds up the list. The client asks again until that is false.
+- Use only pages that answer 200, since error and bot-check pages have titles of their own. Leave a failed page alone for a day.
+
 ## Popular
 
-For each link, take each account's most recent save in the last 7 days. Each account contributes `0.5 ^ (age in hours / 48)`. Sum these, require at least two accounts, and sort descending. An account that saved a link through both sources counts once. Window, half-life and minimum are constants in one file.
+For each link, take each account's most recent save in the last 7 days. Each account contributes `0.5 ^ (age in hours / 48)`. Sum these, require at least two accounts, and sort descending. An account that saved a link through both sources counts once. Window, half-life and minimum are constants in one file. Show the top 50, and link each to the original URL from its most recent save.
+
+The page is a loom. Each link is a thread across the window with a dot per account, so you can see why it ranks where it does, and the two most recent accounts are named under the title. Opening a thread lists every account and when it saved the link. This is a starting point, chosen from four layouts on the `prototype/popular-layout` branch.
+
+Undecided: what selecting an account name should do. One idea is to show that account's other saves.
 
 ## Friends feed
 
@@ -177,7 +185,7 @@ JSON only, all under `/api`. The web app has no other way in, so iOS can use the
 
 | Route | Purpose |
 |---|---|
-| `GET /api/popular` | Popular links |
+| `GET /api/popular` | Popular links. 503 with `index_not_ready` during a rebuild |
 | `GET /api/feed` | Friends feed |
 | `GET /api/saves` | The viewer's saves |
 | `POST /api/saves` | Save a link: URL, optional tags, title, description |
@@ -192,7 +200,7 @@ After a successful write, update `index.db` immediately. The same event arriving
 - Read records leniently. Check only the fields we use, treat a bad one as missing, and skip a record only when what is left can't make a save or an annotation. Many real records break their lexicon in ways that don't matter here, such as a Semble card with a malformed image URL or no `$type` on its `content`. Records we write must still pass full validation.
 - Render only `http` and `https` links. Render titles, descriptions, notes and tags as plain text.
 - All server-side requests to addresses that come from the network go through one guarded fetch. That covers web pages, `did:web` documents, handle lookups, and PDS hosts, since anyone can put any URL in a DID document.
-- Guarded fetch resolves the host, rejects private, loopback and link-local addresses, connects to the address it checked, repeats this on each redirect (3 at most), and limits time to 5 seconds. Page fetches read at most 1 MB and accept only HTML.
+- Guarded fetch resolves the host, rejects private, loopback and link-local addresses, connects to the address it checked, repeats this on each redirect (3 at most), and limits time to 5 seconds. Page fetches accept only HTML and stop at 1 MB, after decompression. They use what arrived by then, since the title is near the top and many pages are larger.
 
 ## Stack
 

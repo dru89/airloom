@@ -17,3 +17,17 @@ export const RETRY_DELAYS_MS = [1_000, 4_000]
  */
 export const REBUILD_MAX_WAIT_MS = 300_000
 export const DEFAULT_MAX_WAIT_MS = 10_000
+
+/** Only this machine can reach the server. */
+export const HOST = '127.0.0.1'
+export const PORT = Number(process.env.PORT ?? 3000)
+
+export const POPULAR_WINDOW_DAYS = 7
+export const POPULAR_HALF_LIFE_HOURS = 48
+export const POPULAR_MIN_ACCOUNTS = 2
+export const POPULAR_LIMIT = 50
+
+export const PAGE_MAX_BYTES = 1_000_000
+export const PAGE_CONCURRENCY = 8
+/** How long to leave a page alone after failing to read it. */
+export const PAGE_RETRY_HOURS = 24

@@ -1,0 +1,88 @@
+/* The colours are natural dyes on bleached linen: indigo, madder and weld. */
+:root {
+  --linen: #f7f9fb;
+  --indigo: #27357e;
+  --ink: #151c42;
+  --madder: #b3264a;
+  --weld: #e3b32e;
+  --faded: #5d668c;
+  --thread: #b9c2da;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--linen);
+  color: var(--ink);
+  font: 400 1rem/1.45 'Schibsted Grotesk Variable', sans-serif;
+}
+
+main { max-width: 68rem; margin: 0 auto; padding: 2.5rem 1.5rem 4rem; }
+header { margin-bottom: 2.25rem; }
+header p { margin: 0; color: var(--faded); }
+.brand { color: var(--madder); font-weight: 700; }
+
+h1 {
+  margin: .25rem 0;
+  color: var(--indigo);
+  font-size: 2.5rem;
+  font-weight: 800;
+  letter-spacing: -.03em;
+  line-height: 1.1;
+}
+
+a { color: var(--indigo); text-decoration: none; }
+a:visited { color: #6b5a86; }
+:focus-visible { outline: 3px solid var(--weld); outline-offset: 2px; }
+
+/* The loom */
+
+.loom ol, .loom ul { margin: 0; padding: 0; list-style: none; }
+.loom ol > li { margin: 0 -1rem; padding: 0 1rem; border-radius: .5rem; }
+.loom ol > li.open { background: white; }
+
+.row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); column-gap: 2.5rem; }
+.track { position: relative; grid-column: -2; }
+button.track { width: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
+
+.days { height: 1.75rem; color: var(--faded); font-size: .8125rem; }
+.days span { position: absolute; }
+
+.link { padding: .7rem 0; }
+.link a { display: flex; gap: .6rem; align-items: baseline; }
+.link a:hover > * { text-decoration: underline; text-underline-offset: .15em; }
+.link strong { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.link span { flex: none; max-width: 50%; overflow: hidden; color: var(--faded); font-size: .875rem; text-overflow: ellipsis; white-space: nowrap; }
+.link p { overflow: hidden; margin: .1rem 0 0; color: var(--faded); font-size: .875rem; text-overflow: ellipsis; white-space: nowrap; }
+
+.line { position: absolute; top: calc(50% - 1px); height: 2px; background: var(--thread); }
+.dot {
+  position: absolute;
+  top: calc(50% - 4px);
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  border-radius: 50%;
+  background: var(--indigo);
+  opacity: .75; /* so saves close together show as a darker cluster */
+}
+button.track:hover > *, .open .line, .open .dot { background: var(--madder); }
+
+.loom ul { padding-bottom: .75rem; }
+.loom ul .row { padding: .2rem 0; font-size: .875rem; }
+.saver { display: flex; gap: 1rem; justify-content: space-between; }
+.saver span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saver time { color: var(--faded); white-space: nowrap; }
+
+@media (max-width: 44rem) {
+  h1 { font-size: 2rem; }
+  .row { grid-template-columns: minmax(0, 1fr); }
+  .track { grid-column: 1; }
+  button.track { height: 2.75rem; }
+  .link { padding-bottom: 0; }
+  .link a { display: block; }
+  .link strong, .link span { display: block; max-width: none; }
+  .link strong, .link p { overflow-wrap: anywhere; white-space: normal; }
+  .loom ul .track { display: none; } /* the times say enough here */
+}
