@@ -1,11 +1,13 @@
 import { once } from 'node:events'
 import { createAdaptorServer } from '@hono/node-server'
 import { createApp } from './api.ts'
+import { createAuth } from './auth.ts'
+import { openAuthDb } from './auth-db.ts'
 import { rebuild, rebuildReason, refreshIncompleteIdentities, retryFailures } from './backfill.ts'
-import { HOST, INDEX_DB, PORT } from './config.ts'
+import { AUTH_DB, HOST, INDEX_DB, ORIGIN, PORT, WRITE_ALLOWLIST } from './config.ts'
 import { loadCursor, SAVES_STREAM } from './cursor.ts'
 import { type Db, openIndex } from './db.ts'
-import { lockIndex } from './lock.ts'
+import { lockFile } from './lock.ts'
 import { PageFetcher } from './pages.ts'
 import { followSaves } from './stream.ts'
 
@@ -14,10 +16,12 @@ let served: Db | null = null
 const pages = new PageFetcher()
 
 async function serveApp() {
-  const server = createAdaptorServer({ fetch: createApp(() => served, pages).fetch })
+  const auth = createAuth(openAuthDb(AUTH_DB))
+  const server = createAdaptorServer({ fetch: createApp({ getDb: () => served, pages, auth }).fetch })
   server.listen(PORT, HOST)
   await once(server, 'listening') // rejects if the port is taken
-  console.log(`Open http://${HOST}:${PORT}`)
+  console.log(`Open ${ORIGIN}`)
+  console.log(WRITE_ALLOWLIST.size ? `Can write to ${[...WRITE_ALLOWLIST].join(', ')}` : 'WRITE_ALLOWLIST is empty, so nothing can be saved')
   return server
 }
 
@@ -75,9 +79,12 @@ async function run(): Promise<void> {
 }
 
 try {
-  lockIndex(INDEX_DB)
+  lockFile(INDEX_DB)
   if (process.argv.includes('--rebuild-only')) (await rebuild()).close()
-  else await run()
+  else {
+    lockFile(AUTH_DB)
+    await run()
+  }
 } catch (err) {
   console.error(err)
   process.exitCode = 1

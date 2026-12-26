@@ -24,7 +24,73 @@ export interface PopularResponse {
   titlesPending: boolean
 }
 
+export interface Me {
+  /** Null when nobody is signed in. */
+  account: {
+    did: string
+    /** Null when the handle could not be verified. */
+    handle: string | null
+    /** False when the account is not on the server's allowlist, so it can only look. */
+    canWrite: boolean
+  } | null
+}
+
+export interface SignInRequest {
+  /** A handle or DID. */
+  account: string
+}
+
+export interface SignInResponse {
+  /** Where to send the browser. It comes back to Airloom afterwards. */
+  url: string
+}
+
+/** One of the signed-in account's own saves. */
+export interface OwnSave {
+  rkey: string
+  /** Only community saves can be edited or deleted here. */
+  source: 'community' | 'semble'
+  url: string
+  tags: string[]
+  /** ISO 8601, UTC. */
+  savedAt: string
+  saverTitle: string | null
+  saverDescription: string | null
+  pageTitle: string | null
+}
+
+export interface SavesResponse {
+  /** Newest first. */
+  saves: OwnSave[]
+  /** Pass as `cursor` to get the next page. Null on the last one. */
+  cursor: string | null
+  titlesPending: boolean
+}
+
+export interface NewSaveRequest {
+  url: string
+  tags?: string[]
+  title?: string
+  description?: string
+}
+
+/** Fields left out stay as they are. Null or an empty string removes one. */
+export interface EditSaveRequest {
+  title?: string | null
+  description?: string | null
+}
+
 export interface ErrorResponse {
-  error: 'index_not_ready' | 'not_found'
+  error:
+    | 'index_not_ready'
+    | 'not_found'
+    | 'invalid_request'
+    | 'unknown_handle'
+    | 'signed_out'
+    | 'writes_not_allowed'
+    | 'already_saved'
+    | 'wrong_origin'
+    | 'upstream_failed'
+    | 'internal'
   message: string
 }

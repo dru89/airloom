@@ -1,7 +1,10 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 
-/** Stops two processes from writing one index, since a rebuild deletes the file. */
-export function lockIndex(path: string): void {
+/**
+ * Stops two processes from using one database. A rebuild deletes index.db, and two processes
+ * refreshing the same OAuth token would end the session.
+ */
+export function lockFile(path: string): void {
   const lockPath = `${path}.pid`
   try {
     writeFileSync(lockPath, String(process.pid), { flag: 'wx' })

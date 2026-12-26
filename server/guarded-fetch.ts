@@ -1,10 +1,12 @@
 import { lookup as dnsLookup, type LookupAddress } from 'node:dns'
 import { isIP, type LookupFunction } from 'node:net'
 import ipaddr from 'ipaddr.js'
-import { Agent, fetch } from 'undici'
+import { Agent, fetch, type RequestInit } from 'undici'
 
 const MAX_REDIRECTS = 3
 const TIMEOUT_MS = 5_000
+/** Longer, because giving up on a write leaves us unsure whether it happened. */
+const CREDENTIALED_TIMEOUT_MS = 30_000
 const DEFAULT_MAX_BYTES = 10_000_000
 
 export class BlockedAddressError extends Error {}
@@ -50,14 +52,16 @@ export function isPublicAddress(address: string): boolean {
   return ipaddr.process(address).range() === 'unicast'
 }
 
-/**
- * Builds a fetch that is safe to point at hosts learned from the network. The arguments
- * exist for tests; everything else uses `guardedFetch`.
- */
-export function createGuardedFetch({
+interface GuardOptions {
+  resolveAll?: ResolveAll
+  isAllowed?: (address: string) => boolean
+}
+
+/** Sends one request, without following redirects, and only to a public address. */
+function createGuardedRequest({
   resolveAll = (host, callback) => dnsLookup(host, { all: true }, callback),
   isAllowed = isPublicAddress,
-}: { resolveAll?: ResolveAll; isAllowed?: (address: string) => boolean } = {}) {
+}: GuardOptions) {
   // The socket connects to the addresses returned here, so the address checked is the address used.
   const lookup: LookupFunction = (host, options, callback) => {
     resolveAll(host, (err, addresses) => {
@@ -72,6 +76,40 @@ export function createGuardedFetch({
   }
   const dispatcher = new Agent({ connect: { lookup, timeout: TIMEOUT_MS } })
 
+  return async function request(url: URL, init: RequestInit) {
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      throw new BlockedAddressError(`${url.protocol} is not allowed`)
+    }
+    // Sockets skip the lookup when the host is already an address, so check those here.
+    const host = url.hostname.replace(/^\[|\]$/g, '')
+    if (isIP(host) && !isAllowed(host)) throw new BlockedAddressError(`${host} is not allowed`)
+
+    return fetch(url, { ...init, dispatcher, redirect: 'manual' }).catch((err: unknown) => {
+      // fetch hides the reason behind "fetch failed".
+      throw err instanceof Error && err.cause instanceof Error ? err.cause : err
+    })
+  }
+}
+
+async function readBody(url: URL, body: AsyncIterable<Uint8Array> | null, maxBytes: number, truncate = false): Promise<Buffer> {
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for await (const chunk of body ?? []) {
+    size += chunk.byteLength
+    if (size > maxBytes && !truncate) throw new Error(`Response from ${url.host} is over ${maxBytes} bytes`)
+    chunks.push(chunk)
+    if (size > maxBytes) break // leaving the loop closes the connection
+  }
+  return Buffer.concat(chunks).subarray(0, maxBytes)
+}
+
+/**
+ * Builds a fetch that is safe to point at hosts learned from the network. The arguments
+ * exist for tests; everything else uses `guardedFetch`.
+ */
+export function createGuardedFetch(options: GuardOptions = {}) {
+  const request = createGuardedRequest(options)
+
   return async function guardedFetch(
     input: string,
     { maxBytes = DEFAULT_MAX_BYTES, truncate = false, contentTypes }: GuardedFetchOptions = {},
@@ -80,21 +118,9 @@ export function createGuardedFetch({
     let url = new URL(input)
 
     for (let redirects = 0; ; redirects++) {
-      if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-        throw new BlockedAddressError(`${url.protocol} is not allowed`)
-      }
-      // Sockets skip the lookup when the host is already an address, so check those here.
-      const host = url.hostname.replace(/^\[|\]$/g, '')
-      if (isIP(host) && !isAllowed(host)) throw new BlockedAddressError(`${host} is not allowed`)
-
-      const response = await fetch(url, {
-        dispatcher,
+      const response = await request(url, {
         signal,
-        redirect: 'manual',
         headers: { 'user-agent': 'airloom', ...(contentTypes && { accept: contentTypes.join(', ') }) },
-      }).catch((err: unknown) => {
-        // fetch hides the reason behind "fetch failed".
-        throw err instanceof Error && err.cause instanceof Error ? err.cause : err
       })
 
       const location = response.headers.get('location')
@@ -111,15 +137,7 @@ export function createGuardedFetch({
         throw new Error(`${url.host} sent ${contentType ?? 'no content type'}`)
       }
 
-      const chunks: Uint8Array[] = []
-      let size = 0
-      for await (const chunk of response.body ?? []) {
-        size += chunk.byteLength
-        if (size > maxBytes && !truncate) throw new Error(`Response from ${url.host} is over ${maxBytes} bytes`)
-        chunks.push(chunk)
-        if (size > maxBytes) break // leaving the loop closes the connection
-      }
-      const bytes = Buffer.concat(chunks).subarray(0, maxBytes)
+      const bytes = await readBody(url, response.body, maxBytes, truncate)
       return {
         url: url.href,
         status: response.status,
@@ -133,6 +151,33 @@ export function createGuardedFetch({
 
 export const guardedFetch = createGuardedFetch()
 export type GuardedFetch = typeof guardedFetch
+
+/**
+ * The same guard with the standard fetch signature, for libraries that send their own requests.
+ * Never follows a redirect, since these requests can carry credentials.
+ */
+export function createStandardGuardedFetch(options: GuardOptions = {}): typeof globalThis.fetch {
+  const send = createGuardedRequest(options)
+  return async (input, init) => {
+    const request = new Request(input, init)
+    const url = new URL(request.url)
+    const response = await send(url, {
+      method: request.method,
+      headers: [...request.headers],
+      body: request.body ? new Uint8Array(await request.arrayBuffer()) : null,
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(CREDENTIALED_TIMEOUT_MS)]),
+    })
+    if (response.status >= 300 && response.status < 400 && request.redirect !== 'manual') {
+      await response.body?.cancel()
+      throw new Error(`${url.host} answered with a redirect`)
+    }
+    const bytes = await readBody(url, response.body, DEFAULT_MAX_BYTES)
+    const hasBody = ![204, 205, 304].includes(response.status)
+    return new Response(hasBody ? new Uint8Array(bytes) : null, { status: response.status, headers: [...response.headers] })
+  }
+}
+
+export const standardGuardedFetch = createStandardGuardedFetch()
 
 /** Callers must check the shape: the body is whatever the host chose to send. */
 export async function fetchJson(url: string): Promise<unknown> {

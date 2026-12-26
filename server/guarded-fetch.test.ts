@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { createServer, type RequestListener } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test, type TestContext } from 'node:test'
-import { BlockedAddressError, createGuardedFetch, guardedFetch, isPublicAddress } from './guarded-fetch.ts'
+import {
+  BlockedAddressError, createGuardedFetch, createStandardGuardedFetch, guardedFetch, isPublicAddress, standardGuardedFetch,
+} from './guarded-fetch.ts'
 
 const blocked = [
   '127.0.0.1', '127.8.8.8', '0.0.0.0', '10.0.0.1', '172.16.0.1', '192.168.1.1',
@@ -82,3 +84,22 @@ async function serve(t: TestContext, listener: RequestListener): Promise<string>
   })
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 }
+
+test('the standard fetch checks addresses, sends the whole request and refuses redirects', async (t) => {
+  await assert.rejects(standardGuardedFetch('http://127.0.0.1:8080/'), BlockedAddressError)
+  const viaDns = createStandardGuardedFetch({ resolveAll: resolveTo('10.0.0.1') })
+  await assert.rejects(viaDns('https://pds.example/xrpc/x', { method: 'POST', body: '{}' }), BlockedAddressError)
+
+  const origin = await serve(t, (req, res) => {
+    if (req.url === '/moved') return void res.writeHead(307, { location: 'http://10.0.0.1/' }).end()
+    let body = ''
+    req.on('data', (chunk) => (body += chunk))
+    req.on('end', () => res.writeHead(201, { 'x-seen': `${req.method} ${req.headers.authorization}` }).end(body))
+  })
+  const fetch = createStandardGuardedFetch({ isAllowed: allowTestServer })
+  const response = await fetch(`${origin}/`, { method: 'POST', body: 'hello', headers: { authorization: 'DPoP x' } })
+  assert.equal(response.status, 201)
+  assert.equal(response.headers.get('x-seen'), 'POST DPoP x')
+  assert.equal(await response.text(), 'hello')
+  await assert.rejects(fetch(`${origin}/moved`, { headers: { authorization: 'DPoP x' } }), /answered with a redirect/)
+})

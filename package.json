@@ -6,7 +6,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "start": "vite build && node server/main.ts",
+    "start": "vite build && node --env-file-if-exists=.env server/main.ts",
     "dev": "vite",
     "rebuild": "node server/main.ts --rebuild-only",
     "cli": "node server/cli.ts",
@@ -17,6 +17,8 @@
   },
   "dependencies": {
     "@atproto/lex": "^0.8.5",
+    "@atproto/oauth-client-node": "^0.7.0",
+    "@atproto/oauth-types": "^0.9.1",
     "@bsky/jetstream": "^2.0.0",
     "@hono/node-server": "^2.2.0",
     "better-sqlite3": "^13.2.0",
