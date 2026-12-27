@@ -5,7 +5,7 @@ import {
   BACKFILL_CONCURRENCY, CURSOR_MAX_AGE_HOURS, DEFAULT_MAX_WAIT_MS, INDEX_DB, REBUILD_MAX_WAIT_MS, RELAY_URL, RETRY_DELAYS_MS,
 } from './config.ts'
 import { currentSeq, loadCursor, SAVES_STREAM, saveCursor } from './cursor.ts'
-import { type Db, deleteIndex, now, openIndex, SCHEMA_VERSION } from './db.ts'
+import { type Db, deleteIndex, isTooOld, now, openIndex } from './db.ts'
 import { fetchJson, HttpError } from './guarded-fetch.ts'
 import { isDeletedIdentity, resolveIdentity } from './identity.ts'
 import {
@@ -17,7 +17,7 @@ const MAX_PAGES = 1_000
 
 /** Why the stream can't resume from this index, or null if it can. */
 export function rebuildReason(db: Db): string | null {
-  if (db.pragma('user_version', { simple: true }) !== SCHEMA_VERSION) return 'the schema changed'
+  if (isTooOld(db)) return 'it is too old to upgrade'
   return cursorProblem(db, SAVES_STREAM)
 }
 

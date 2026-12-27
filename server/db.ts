@@ -1,12 +1,10 @@
 import { existsSync, rmSync } from 'node:fs'
 import Database from 'better-sqlite3'
+import { isEmpty, type Layout, migrate, versionOf } from './migrate.ts'
 
 export type Db = Database.Database
 
-/** Raise this when the schema changes. A start with an older index.db then rebuilds it. */
-export const SCHEMA_VERSION = 2
-
-const SCHEMA = `
+const VERSION_2 = `
 CREATE TABLE account (
   did TEXT PRIMARY KEY,
   handle TEXT,                            -- null unless it resolves back to the DID
@@ -122,18 +120,19 @@ SELECT share.*, min(share.created_at, share.indexed_at) AS shared_at, account.ha
 FROM share JOIN account ON account.did = share.did AND account.status = 'active';
 `
 
-/** Opens an index, creating it if the file is missing. */
-export function openIndex(path: string): Db {
+export const INDEX_LAYOUT: Layout = { first: 2, steps: [VERSION_2] }
+
+/** True for an index from before the first step, which can only be rebuilt. */
+export function isTooOld(db: Db, layout = INDEX_LAYOUT): boolean {
+  return !isEmpty(db) && versionOf(db) < layout.first
+}
+
+/** Opens an index, creating it if the file is missing and upgrading it unless it is too old. */
+export function openIndex(path: string, layout = INDEX_LAYOUT): Db {
   const db = new Database(path)
   db.pragma('journal_mode = WAL')
   db.pragma('synchronous = NORMAL')
-  const isEmpty = db.prepare('SELECT count(*) FROM sqlite_schema').pluck().get() === 0
-  if (isEmpty) {
-    db.transaction(() => {
-      db.exec(SCHEMA)
-      db.pragma(`user_version = ${SCHEMA_VERSION}`)
-    })()
-  }
+  if (!isTooOld(db, layout)) migrate(db, layout)
   return db
 }
 

@@ -1,11 +1,12 @@
-import { chmodSync, existsSync } from 'node:fs'
+import { chmodSync, existsSync, rmSync, writeFileSync } from 'node:fs'
 import Database from 'better-sqlite3'
+import { type Layout, latestVersion, migrate, versionOf } from './migrate.ts'
 
 /**
  * auth.db holds the only data that can't be read back from the network, so it is never deleted.
- * Change its schema with a migration.
+ * Files made before versions were recorded say 0 and already have these tables, hence IF NOT EXISTS.
  */
-const SCHEMA = `
+const VERSION_1 = `
 CREATE TABLE IF NOT EXISTS oauth_state (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
@@ -24,12 +25,27 @@ CREATE TABLE IF NOT EXISTS browser_session (
 ) STRICT;
 `
 
-export function openAuthDb(path: string): Database.Database {
+export const AUTH_LAYOUT: Layout = { first: 1, steps: [VERSION_1] }
+
+export function openAuthDb(path: string, layout = AUTH_LAYOUT): Database.Database {
   const db = new Database(path)
   if (path !== ':memory:') chmodSync(path, 0o600) // before WAL, whose files copy these permissions
   db.pragma('journal_mode = WAL')
-  db.exec(SCHEMA)
+  const version = versionOf(db)
+  if (version > 0 && version < latestVersion(layout)) copyBeforeUpgrade(db)
+  else if (version === latestVersion(layout)) rmSync(copyPath(path), { force: true }) // the last upgrade ran and started again
+  migrate(db, layout)
   return db
+}
+
+const copyPath = (path: string) => `${path}.before-upgrade.db`
+
+/** Kept until the next start that has nothing to upgrade. It holds live tokens, so only its owner may read it. */
+function copyBeforeUpgrade(db: Database.Database): void {
+  const path = copyPath(db.name)
+  rmSync(path, { force: true })
+  writeFileSync(path, '', { mode: 0o600 }) // VACUUM INTO accepts an empty file and keeps its permissions
+  db.prepare('VACUUM INTO ?').run(path)
 }
 
 /** Null if nobody has signed in yet. */
