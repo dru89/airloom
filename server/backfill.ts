@@ -7,7 +7,7 @@ import {
 import { currentSeq, loadCursor, SAVES_STREAM, saveCursor } from './cursor.ts'
 import { type Db, deleteIndex, now, openIndex, SCHEMA_VERSION } from './db.ts'
 import { fetchJson, HttpError } from './guarded-fetch.ts'
-import { resolveIdentity } from './identity.ts'
+import { isDeletedIdentity, resolveIdentity } from './identity.ts'
 import {
   deleteRecord, listRecordUris, putRecord, SAVE_COLLECTIONS, type SaveCollection, type SkipReason,
 } from './records.ts'
@@ -18,7 +18,12 @@ const MAX_PAGES = 1_000
 /** Why the stream can't resume from this index, or null if it can. */
 export function rebuildReason(db: Db): string | null {
   if (db.pragma('user_version', { simple: true }) !== SCHEMA_VERSION) return 'the schema changed'
-  const cursor = loadCursor(db, SAVES_STREAM)
+  return cursorProblem(db, SAVES_STREAM)
+}
+
+/** Why a stream can't resume from its cursor, or null if it can. */
+export function cursorProblem(db: Db, stream: string): string | null {
+  const cursor = loadCursor(db, stream)
   if (!cursor) return 'there is no cursor to resume from'
   const ageHours = (Date.now() - Date.parse(cursor.updated_at)) / 3_600_000
   if (ageHours > CURSOR_MAX_AGE_HOURS) return `the cursor is ${Math.round(ageHours)} hours old`
@@ -57,8 +62,9 @@ export async function rebuild(): Promise<Db> {
 
 export async function retryFailures(db: Db): Promise<void> {
   const failures = db
-    .prepare<[], { did: string; collection: SaveCollection }>('SELECT did, collection FROM backfill_failure')
+    .prepare<[], { did: string; collection: string }>('SELECT did, collection FROM backfill_failure')
     .all()
+    .filter((row): row is { did: string; collection: SaveCollection } => (SAVE_COLLECTIONS as readonly string[]).includes(row.collection))
   if (failures.length === 0) return
   const byDid = Map.groupBy(failures, (failure) => failure.did)
   console.log(`Retrying ${byDid.size} repos that failed before`)
@@ -86,7 +92,8 @@ export async function refreshIdentity(db: Db, did: string): Promise<void> {
   try {
     setIdentity(db, did, await resolveIdentity(did))
   } catch (err) {
-    console.warn(`Could not look up ${did}: ${errorMessage(err)}`)
+    if (isDeletedIdentity(err)) setAccountStatus(db, did, 'deleted')
+    else console.warn(`Could not look up ${did}: ${errorMessage(err)}`)
   }
 }
 
@@ -106,7 +113,8 @@ export async function syncRepo(
   try {
     setIdentity(db, did, await withRetries(() => resolveIdentity(did), { maxWaitMs }))
   } catch (err) {
-    for (const collection of collections) recordFailure(db, did, collection, err)
+    if (isDeletedIdentity(err)) setAccountStatus(db, did, 'deleted')
+    else for (const collection of collections) recordFailure(db, did, collection, err)
     return skipped
   }
   const pdsUrl = getAccount(db, did)!.pds_url!
@@ -114,7 +122,7 @@ export async function syncRepo(
   for (const collection of collections) {
     try {
       const before = listRecordUris(db, did, collection)
-      const records = await listRecords(pdsUrl, did, collection, maxWaitMs)
+      const records = await listRecords(pdsUrl, did, collection, { maxWaitMs })
       db.transaction(() => {
         for (const uri of before) {
           const rkey = uri.slice(uri.lastIndexOf('/') + 1)
@@ -141,7 +149,7 @@ export async function syncRepo(
 }
 
 /** Converts wire JSON as the stream client does. Null, which putRecord skips, if it can't be. */
-function toRecord(value: unknown): unknown {
+export function toRecord(value: unknown): unknown {
   try {
     return parseRawRecord(value as Parameters<typeof parseRawRecord>[0])
   } catch {
@@ -170,24 +178,31 @@ async function listSaveRepos(): Promise<Map<string, SaveCollection[]>> {
   return repos
 }
 
-async function listRecords(
+export interface ListOptions extends RetryOptions {
+  /** Stops paging after a page whose last record this is true for. The newest come first. */
+  isLast?: (rkey: string, value: unknown) => boolean
+}
+
+export async function listRecords(
   pdsUrl: string,
   did: string,
   collection: string,
-  maxWaitMs: number,
+  { isLast = () => false, ...retries }: ListOptions = {},
 ): Promise<Map<string, unknown>> {
   const records = new Map<string, unknown>()
   const prefix = `at://${did}/${collection}/`
   let cursor: string | undefined
   for (let page = 0; page < MAX_PAGES; page++) {
     const url = xrpcUrl(pdsUrl, 'com.atproto.repo.listRecords', { repo: did, collection, limit: '100', cursor })
-    const body = (await withRetries(() => fetchJson(url), { maxWaitMs })) as { records?: { uri?: unknown; value?: unknown }[]; cursor?: unknown } | null
+    const body = (await withRetries(() => fetchJson(url), retries)) as { records?: { uri?: unknown; value?: unknown }[]; cursor?: unknown } | null
     if (!Array.isArray(body?.records)) throw new Error('listRecords returned no records array')
     for (const record of body.records) {
       // A PDS speaks only for the repo it was asked about.
       if (typeof record?.uri !== 'string' || !record.uri.startsWith(prefix)) continue
       records.set(record.uri.slice(prefix.length), record.value)
     }
+    const last = [...records].at(-1)
+    if (last && isLast(...last)) return records
     if (typeof body.cursor !== 'string' || body.cursor === '' || body.records.length === 0) return records
     cursor = body.cursor
   }
@@ -195,7 +210,7 @@ async function listRecords(
 }
 
 /** The account's status if its PDS says it is not active, otherwise null. */
-async function inactiveStatus(pdsUrl: string, did: string): Promise<string | null> {
+export async function inactiveStatus(pdsUrl: string, did: string): Promise<string | null> {
   try {
     const body = (await fetchJson(xrpcUrl(pdsUrl, 'com.atproto.sync.getRepoStatus', { did }))) as any
     if (body?.active !== false) return null
@@ -205,20 +220,27 @@ async function inactiveStatus(pdsUrl: string, did: string): Promise<string | nul
   }
 }
 
-function recordFailure(db: Db, did: string, collection: string, err: unknown): void {
+export function recordFailure(db: Db, did: string, collection: string, err: unknown): void {
   db.prepare(
     `INSERT INTO backfill_failure (did, collection, error, failed_at) VALUES (?, ?, ?, ?)
      ON CONFLICT (did, collection) DO UPDATE SET error = excluded.error, failed_at = excluded.failed_at`,
   ).run(did, collection, errorMessage(err), now())
 }
 
-function clearFailure(db: Db, did: string, collection: string): void {
+export function clearFailure(db: Db, did: string, collection: string): void {
   db.prepare('DELETE FROM backfill_failure WHERE did = ? AND collection = ?').run(did, collection)
+}
+
+export interface RetryOptions {
+  delays?: number[]
+  maxWaitMs?: number
+  /** Ends a wait early, by throwing. */
+  signal?: AbortSignal
 }
 
 export async function withRetries<T>(
   attempt: () => Promise<T>,
-  { delays = RETRY_DELAYS_MS, maxWaitMs = DEFAULT_MAX_WAIT_MS } = {},
+  { delays = RETRY_DELAYS_MS, maxWaitMs = DEFAULT_MAX_WAIT_MS, signal }: RetryOptions = {},
 ): Promise<T> {
   for (const delay of delays) {
     try {
@@ -228,13 +250,13 @@ export async function withRetries<T>(
       if (err instanceof HttpError && err.status < 500 && err.status !== 429) throw err
       const retryAfter = err instanceof HttpError ? (err.retryAfterMs ?? 0) : 0
       if (retryAfter > maxWaitMs) throw err
-      await sleep(Math.max(delay, retryAfter))
+      await sleep(Math.max(delay, retryAfter), undefined, { signal })
     }
   }
   return attempt()
 }
 
-async function forEachLimited<T>(items: T[], limit: number, run: (item: T) => Promise<void>): Promise<void> {
+export async function forEachLimited<T>(items: T[], limit: number, run: (item: T) => Promise<void>): Promise<void> {
   const queue = items.values()
   await Promise.all(
     Array.from({ length: limit }, async () => {

@@ -131,7 +131,7 @@ function parseSave(
   return { skip: 'no http(s) link' }
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
+export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
@@ -140,21 +140,26 @@ function text(value: unknown): string | null {
 }
 
 /** createdAt, or the time in the record key when it is missing or bad. Never the time we read it. */
-function recordTime(rkey: string, createdAt: unknown): string | null {
+export function recordTime(rkey: string, createdAt: unknown): string | null {
   const ms = isDatetimeString(createdAt) ? Date.parse(createdAt) : tidToMs(rkey)
   return ms === null || Number.isNaN(ms) ? null : new Date(ms).toISOString()
 }
 
-function putSave(db: Db, ref: RecordRef, save: SaveFields): void {
+/** The id of a link, adding it if it is new. */
+export function ensureLink(db: Db, normalizedUrl: string): number {
   // The no-op update makes RETURNING give back the id of a link that already exists.
-  const linkId = db
+  return db
     .prepare<[string], number>(
       `INSERT INTO link (normalized_url) VALUES (?)
        ON CONFLICT (normalized_url) DO UPDATE SET normalized_url = excluded.normalized_url
        RETURNING id`,
     )
     .pluck()
-    .get(save.normalizedUrl)
+    .get(normalizedUrl)!
+}
+
+function putSave(db: Db, ref: RecordRef, save: SaveFields): void {
+  const linkId = ensureLink(db, save.normalizedUrl)
   // indexed_at stays as first seen when a record is updated or read again.
   db.prepare(
     `INSERT INTO save (record_uri, did, link_id, source, original_url, tags, created_at, indexed_at)

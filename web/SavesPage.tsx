@@ -1,11 +1,15 @@
 import { type SubmitEvent, useState } from 'react'
-import type { EditSaveRequest, NewSaveRequest, OwnSave } from '../shared/api.ts'
+import type { EditSaveRequest, NewSaveRequest, OwnSave, SavesResponse } from '../shared/api.ts'
 import { call, messageOf } from './api.ts'
 import { hostOf, withoutScheme } from './links.ts'
-import { useSaves } from './useSaves.ts'
+import { usePages } from './usePages.ts'
+import { TITLES_POLL_MS } from './usePopular.ts'
+
+const pollAfter = (page: SavesResponse) => (page.titlesPending ? TITLES_POLL_MS : null)
 
 export function SavesPage({ canWrite, did }: { canWrite: boolean; did: string }) {
-  const { saves, hasMore, message, reload, showMore } = useSaves()
+  const { pages, hasMore, message, reload, showMore } = usePages<SavesResponse>('/api/saves', pollAfter)
+  const saves = pages?.flatMap((page) => page.saves)
   return (
     <>
       <header>
@@ -22,7 +26,7 @@ export function SavesPage({ canWrite, did }: { canWrite: boolean; did: string })
       {message && <p role="status">{message}</p>}
       {!saves && !message && <p role="status">Loading…</p>}
       {saves?.length === 0 && <p>Nothing saved yet.</p>}
-      <ul className="saves">
+      <ul className="links">
         {saves?.map((save) => (
           <Save key={`${save.source}/${save.rkey}`} save={save} canWrite={canWrite && save.source === 'community'} onChanged={reload} />
         ))}

@@ -1,4 +1,4 @@
-import { chmodSync } from 'node:fs'
+import { chmodSync, existsSync } from 'node:fs'
 import Database from 'better-sqlite3'
 
 /**
@@ -30,4 +30,9 @@ export function openAuthDb(path: string): Database.Database {
   db.pragma('journal_mode = WAL')
   db.exec(SCHEMA)
   return db
+}
+
+/** Null if nobody has signed in yet. */
+export function openAuthDbReadonly(path: string): Database.Database | null {
+  return existsSync(path) ? new Database(path, { readonly: true }) : null
 }

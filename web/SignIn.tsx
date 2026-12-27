@@ -2,7 +2,7 @@ import { type SubmitEvent, useState } from 'react'
 import type { SignInResponse } from '../shared/api.ts'
 import { call, messageOf } from './api.ts'
 
-export function SignIn() {
+export function SignIn({ title, reason }: { title: string; reason: string }) {
   const failed = new URLSearchParams(location.search).get('sign-in') === 'failed'
   const [message, setMessage] = useState(failed ? 'That sign-in did not finish. Try again.' : null)
   const [busy, setBusy] = useState(false)
@@ -24,8 +24,8 @@ export function SignIn() {
   return (
     <>
       <header>
-        <h1>Your saves</h1>
-        <p>Sign in with a Bluesky or other atproto account to save links.</p>
+        <h1>{title}</h1>
+        <p>Sign in with a Bluesky or other atproto account {reason}.</p>
       </header>
       <form className="card" onSubmit={submit}>
         <label>

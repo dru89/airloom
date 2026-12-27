@@ -33,6 +33,14 @@ export const WRITE_ALLOWLIST = parseAllowlist(process.env.WRITE_ALLOWLIST ?? '')
 export const SESSION_DAYS = 14
 
 export const SAVES_PAGE_SIZE = 50
+export const FEED_PAGE_SIZE = 50
+
+export const SHARE_DAYS = 30
+/**
+ * Jetstream takes account filters in the URL, and refuses one over about 8 KB. Past this
+ * length, about 165 accounts, read everyone's posts and drop the rest here.
+ */
+export const JETSTREAM_FILTER_CHARS = 7_000
 
 export const POPULAR_WINDOW_DAYS = 7
 export const POPULAR_HALF_LIFE_HOURS = 48

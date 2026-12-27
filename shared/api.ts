@@ -67,6 +67,35 @@ export interface SavesResponse {
   titlesPending: boolean
 }
 
+export interface FeedActivity {
+  kind: 'save' | 'share'
+  did: string
+  /** Null when the handle could not be verified. */
+  handle: string | null
+  /** ISO 8601, UTC. */
+  at: string
+  /** The Bluesky post, for a share. */
+  postUrl: string | null
+}
+
+export interface FeedLink {
+  /** The original URL from the newest activity. */
+  url: string
+  pageTitle: string | null
+  /** Newest first. At most one save and one share per account. */
+  activity: FeedActivity[]
+}
+
+export interface FeedResponse {
+  /** The most recently saved or shared first. */
+  links: FeedLink[]
+  /** Pass as `cursor` to get the next page. Null on the last one. */
+  cursor: string | null
+  titlesPending: boolean
+  /** Set while followed accounts are still being read. `total` is 0 until the follows are known. */
+  reading: { done: number; total: number } | null
+}
+
 export interface NewSaveRequest {
   url: string
   tags?: string[]

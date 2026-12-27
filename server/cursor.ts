@@ -4,6 +4,7 @@ import { type Db, now } from './db.ts'
 
 /** Sequence numbers belong to one Jetstream host, so the host is part of the cursor's name. */
 export const SAVES_STREAM = `saves@${new URL(JETSTREAM_URL).host}`
+export const CIRCLE_STREAM = `circle@${new URL(JETSTREAM_URL).host}`
 
 /** The newest sequence number on the stream. */
 export async function currentSeq(): Promise<number> {

@@ -24,8 +24,9 @@ export function setAccountStatus(db: Db, did: string, status: string): void {
     return
   }
   db.transaction(() => {
-    for (const table of ['save', 'annotation', 'backfill_failure', 'account']) {
+    for (const table of ['save', 'annotation', 'share', 'backfill_failure', 'account']) {
       db.prepare(`DELETE FROM ${table} WHERE did = ?`).run(did)
     }
+    db.prepare('DELETE FROM follow WHERE follower_did = ?').run(did)
   })()
 }

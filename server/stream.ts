@@ -1,4 +1,4 @@
-import { type DelEvent, Jetstream, LexIndexer } from '@bsky/jetstream'
+import { type DelEvent, Jetstream, type JetstreamConsumer, LexIndexer } from '@bsky/jetstream'
 import annotation from '../shared/lexicons/com/kipclip/annotation.ts'
 import bookmark from '../shared/lexicons/community/lexicon/bookmarks/bookmark.ts'
 import card from '../shared/lexicons/network/cosmik/card.ts'
@@ -57,17 +57,26 @@ function toRef({ did, collection, rkey }: Pick<DelEvent, 'did' | 'collection' | 
   return { did, collection: collection as SaveCollection, rkey }
 }
 
+export function followSaves(db: Db, signal: AbortSignal) {
+  return followStream(db, SAVES_STREAM, createIndexer(db), signal)
+}
+
 /**
- * Follows saves from the stored cursor until `signal` aborts. Resolves with 'cursor-rejected'
- * when the server can't resume from it, which only a rebuild fixes.
+ * Follows a stream from its stored cursor until `signal` aborts. Resolves with 'cursor-rejected'
+ * when the server can't resume from it. Then what the stream feeds has to be read again.
  */
-export async function followSaves(db: Db, signal: AbortSignal): Promise<'stopped' | 'cursor-rejected'> {
+export async function followStream(
+  db: Db,
+  stream: string,
+  consumer: JetstreamConsumer,
+  signal: AbortSignal,
+): Promise<'stopped' | 'cursor-rejected'> {
   const futureCursor = new AbortController()
   try {
-    await new Jetstream(JETSTREAM_URL).runner(createIndexer(db)).live({
+    await new Jetstream(JETSTREAM_URL).runner(consumer).live({
       cursor: {
-        load: async () => loadCursor(db, SAVES_STREAM)?.seq,
-        save: async (seq) => saveCursor(db, SAVES_STREAM, seq),
+        load: async () => loadCursor(db, stream)?.seq,
+        save: async (seq) => saveCursor(db, stream, seq),
       },
       signal: AbortSignal.any([signal, futureCursor.signal]),
       onError: (err) => console.warn(`Jetstream: ${err.message}`),
