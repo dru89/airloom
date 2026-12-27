@@ -2,17 +2,37 @@ import type { FeedActivity, FeedLink } from '../shared/api.ts'
 import { FEED_PAGE_SIZE } from './config.ts'
 import type { Db } from './db.ts'
 import { FOLLOW } from './circle.ts'
+import { FROM_DOMAIN } from './domain.ts'
 import { POST, sharesSince } from './shares.ts'
 
-/** What the accounts a viewer follows saved and shared. */
-const ACTIVITY = `
+export interface LinkFilter {
+  /** Only links from accounts this one follows. */
+  followedBy?: string
+  /** Only links from this account. */
+  by?: string
+  /** Only links from this host, as it appears in a normalized URL. */
+  domain?: string
+  /** Count shares too. We only hold them for accounts that signed-in people follow. */
+  shares: boolean
+}
+
+/** What the accounts in a filter did with the links in it. */
+function activitySql({ followedBy, by, domain, shares }: LinkFilter): string {
+  const where = [
+    followedBy !== undefined && 'did IN (SELECT subject_did FROM follow WHERE follower_did = @followedBy)',
+    by !== undefined && 'did = @by',
+    domain !== undefined && FROM_DOMAIN,
+  ].filter(Boolean)
+  const and = (...conditions: string[]) => [...where, ...conditions].join(' AND ') || 'true'
+  return `
 WITH activity AS (
   SELECT 'save' AS kind, link_id, did, handle, original_url, record_uri, saved_at AS at FROM visible_save
-  WHERE did IN (SELECT subject_did FROM follow WHERE follower_did = @viewer)
-  UNION ALL
+  WHERE ${and()}
+  ${shares ? `UNION ALL
   SELECT 'share', link_id, did, handle, original_url, record_uri, shared_at FROM visible_share
-  WHERE did IN (SELECT subject_did FROM follow WHERE follower_did = @viewer) AND shared_at > @since
+  WHERE ${and('shared_at > @since')}` : ''}
 )`
+}
 
 interface Row {
   kind: 'save' | 'share'
@@ -32,24 +52,38 @@ export interface FeedPage {
 
 /** Links from followed accounts, the most recently saved or shared first. */
 export function friendsFeed(db: Db, viewer: string, cursor?: string): FeedPage {
-  const since = sharesSince()
+  return listLinks(db, { followedBy: viewer, shares: true }, cursor)
+}
+
+export function countLinks(db: Db, filter: LinkFilter): number {
+  return db
+    .prepare<object, number>(`${activitySql(filter)} SELECT count(DISTINCT link_id) FROM activity`)
+    .pluck()
+    .get(parameters(filter))!
+}
+
+const parameters = ({ shares, ...named }: LinkFilter) => ({ ...named, ...(shares && { since: sharesSince() }) })
+
+/** Links with activity that passes the filter, the most recent first. */
+export function listLinks(db: Db, filter: LinkFilter, cursor?: string): FeedPage {
+  const withActivity = activitySql(filter)
   // A cursor is the time and link of the last entry shown.
   const [time, id] = cursor?.split('|') ?? []
   const page = db
     .prepare<object, { link_id: number; newest: string }>(
-      `${ACTIVITY}
+      `${withActivity}
        SELECT link_id, max(at) AS newest FROM activity GROUP BY link_id
        HAVING (newest, link_id) < (@time, @id) ORDER BY newest DESC, link_id DESC LIMIT @limit`,
     )
-    .all({ viewer, since, time: time ?? '~', id: Number(id) || 0, limit: FEED_PAGE_SIZE + 1 }) // ~ sorts after every time
+    .all({ ...parameters(filter), time: time ?? '~', id: Number(id) || 0, limit: FEED_PAGE_SIZE + 1 }) // ~ sorts after every time
   const shown = page.slice(0, FEED_PAGE_SIZE)
   const rows = db
     .prepare<object, Row>(
-      `${ACTIVITY}
+      `${withActivity}
        SELECT activity.*, link.page_title FROM activity JOIN link ON link.id = link_id
        WHERE link_id IN (SELECT value FROM json_each(@ids)) ORDER BY at DESC`,
     )
-    .all({ viewer, since, ids: JSON.stringify(shown.map((row) => row.link_id)) })
+    .all({ ...parameters(filter), ids: JSON.stringify(shown.map((row) => row.link_id)) })
   const byLink = Map.groupBy(rows, (row) => row.link_id)
   const last = shown.at(-1)
   return {
@@ -75,6 +109,10 @@ function latestPerAccount(rows: Row[]): FeedActivity[] {
     at,
     postUrl: kind === 'share' ? `https://bsky.app/profile/${did}/post/${record_uri.slice(record_uri.lastIndexOf('/') + 1)}` : null,
   }))
+}
+
+export function follows(db: Db, viewer: string, did: string): boolean {
+  return db.prepare('SELECT 1 FROM follow WHERE follower_did = ? AND subject_did = ?').get(viewer, did) !== undefined
 }
 
 /** How many followed accounts have been read so far, or null once all of them have. */

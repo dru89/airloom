@@ -1,15 +1,13 @@
 import { type SubmitEvent, useState } from 'react'
-import type { EditSaveRequest, NewSaveRequest, OwnSave, SavesResponse } from '../shared/api.ts'
+import type { DomainList, EditSaveRequest, NewSaveRequest, OwnSave, SavesResponse } from '../shared/api.ts'
 import { call, messageOf } from './api.ts'
-import { hostOf, withoutScheme } from './links.ts'
-import { usePages } from './usePages.ts'
-import { TITLES_POLL_MS } from './usePopular.ts'
+import { LinkTitle } from './names.tsx'
+import { TITLES_POLL_MS, usePages } from './usePages.ts'
 
-const pollAfter = (page: SavesResponse) => (page.titlesPending ? TITLES_POLL_MS : null)
+export const pollSaves = (page: SavesResponse) => (page.titlesPending ? TITLES_POLL_MS : null)
 
 export function SavesPage({ canWrite, did }: { canWrite: boolean; did: string }) {
-  const { pages, hasMore, message, reload, showMore } = usePages<SavesResponse>('/api/saves', pollAfter)
-  const saves = pages?.flatMap((page) => page.saves)
+  const saves = usePages<SavesResponse>('/api/saves', pollSaves)
   return (
     <>
       <header>
@@ -17,18 +15,36 @@ export function SavesPage({ canWrite, did }: { canWrite: boolean; did: string })
         <p>Saves are public. Anyone can see them, in any app that reads them.</p>
       </header>
       {canWrite ? (
-        <NewSave onSaved={reload} />
+        <NewSave onSaved={saves.reload} />
       ) : (
         <p className="card">
           Airloom can’t write to this account. To allow it, add <code>{did}</code> to <code>WRITE_ALLOWLIST</code> in <code>.env</code> and restart.
         </p>
       )}
+      <SaveList saves={saves} canWrite={canWrite} onChanged={saves.reload} list="you" empty="Nothing saved yet." />
+    </>
+  )
+}
+
+interface SaveListProps {
+  saves: ReturnType<typeof usePages<SavesResponse>>
+  canWrite: boolean
+  onChanged: () => void
+  /** Which list a domain opens, or null when every save here is from the page's own domain. */
+  list: DomainList | null
+  empty: string
+}
+
+export function SaveList({ saves: { pages, hasMore, message, showMore }, canWrite, onChanged, list, empty }: SaveListProps) {
+  const saves = pages?.flatMap((page) => page.saves)
+  return (
+    <>
       {message && <p role="status">{message}</p>}
       {!saves && !message && <p role="status">Loading…</p>}
-      {saves?.length === 0 && <p>Nothing saved yet.</p>}
+      {saves?.length === 0 && <p>{empty}</p>}
       <ul className="links">
         {saves?.map((save) => (
-          <Save key={`${save.source}/${save.rkey}`} save={save} canWrite={canWrite && save.source === 'community'} onChanged={reload} />
+          <Save key={`${save.source}/${save.rkey}`} save={save} canWrite={canWrite && save.source === 'community'} onChanged={onChanged} list={list} />
         ))}
       </ul>
       {hasMore && <button className="quiet" onClick={showMore}>Show more</button>}
@@ -106,7 +122,7 @@ function WordFields({ save }: { save?: OwnSave }) {
   )
 }
 
-function Save({ save, canWrite, onChanged }: { save: OwnSave; canWrite: boolean; onChanged: () => void }) {
+function Save({ save, canWrite, onChanged, list }: { save: OwnSave } & Pick<SaveListProps, 'canWrite' | 'onChanged' | 'list'>) {
   const [mode, setMode] = useState<'view' | 'edit' | 'delete'>('view')
   const { busy, message, run } = useAction()
 
@@ -132,9 +148,7 @@ function Save({ save, canWrite, onChanged }: { save: OwnSave; canWrite: boolean;
 
   return (
     <li>
-      <a href={save.url}>
-        <strong>{save.saverTitle ?? save.pageTitle ?? withoutScheme(save.url)}</strong> <span>{hostOf(save.url)}</span>
-      </a>
+      <LinkTitle url={save.url} title={save.saverTitle ?? save.pageTitle} list={list} />
       {save.saverDescription && <p className="description">{save.saverDescription}</p>}
       <p className="hint">
         <time dateTime={save.savedAt}>{new Date(save.savedAt).toLocaleDateString([], { dateStyle: 'medium' })}</time>

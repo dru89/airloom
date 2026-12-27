@@ -96,6 +96,24 @@ export interface FeedResponse {
   reading: { done: number; total: number } | null
 }
 
+/** Whose links a domain's page lists. "you" is the viewer's own saves, from `/api/saves`. */
+export type DomainList = 'everyone' | 'friends' | 'you'
+
+export interface DomainResponse {
+  domain: string
+  /** How many entries each list has. Signed-out viewers only have "everyone", which counts saves only. */
+  lists: { list: DomainList; count: number }[]
+  /** The list to open: the one asked for, unless it is empty and another is not. */
+  open: DomainList
+  reading: FeedResponse['reading']
+}
+
+export interface AccountResponse extends FeedResponse {
+  account: { did: string; handle: string | null }
+  /** True when the viewer follows the account. Otherwise the list has only its saves. */
+  includesShares: boolean
+}
+
 export interface NewSaveRequest {
   url: string
   tags?: string[]

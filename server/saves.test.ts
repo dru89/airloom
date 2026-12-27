@@ -2,7 +2,8 @@
 // server. Nothing here reaches the network.
 import assert from 'node:assert/strict'
 import { beforeEach, mock, test } from 'node:test'
-import type { EditSaveRequest, NewSaveRequest, SavesResponse } from '../shared/api.ts'
+import type { AccountResponse, DomainResponse, EditSaveRequest, FeedResponse, NewSaveRequest, SavesResponse } from '../shared/api.ts'
+import { ensureAccount, setAccountStatus } from './accounts.ts'
 import { createApp } from './api.ts'
 import { createAuth } from './auth.ts'
 import { openAuthDb } from './auth-db.ts'
@@ -10,6 +11,7 @@ import { ORIGIN, parseAllowlist } from './config.ts'
 import { type Db, openIndex } from './db.ts'
 import { PageFetcher } from './pages.ts'
 import { ANNOTATION, BOOKMARK, CARD, putRecord } from './records.ts'
+import { putPost } from './shares.ts'
 
 const ALICE = 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa'
 const BOB = 'did:plc:bbbbbbbbbbbbbbbbbbbbbbbb'
@@ -367,6 +369,72 @@ test('lists only the viewer’s saves, a page at a time', async () => {
   assert.deepEqual([first.saves.length, second.saves.length, second.cursor], [50, 5, null])
   assert.equal(new Set([...first.saves, ...second.saves].map((save) => save.rkey)).size, 55)
   assert.ok([...first.saves, ...second.saves].every((save) => save.source === 'semble'))
+})
+
+/** Alice follows Bob, who saved one link from example.com and posted another. */
+function bobsLinks() {
+  putRecord(db!, { did: BOB, collection: BOOKMARK, rkey: 's1' }, { subject: 'https://example.com/saved', createdAt: '2026-01-01T00:00:00Z' })
+  putRecord(db!, { did: BOB, collection: ANNOTATION, rkey: 's1' }, { subject: `at://${BOB}/${BOOKMARK}/s1`, title: 'Relabelled', createdAt: '2026-01-01T00:00:00Z' })
+  putPost(db!, BOB, 'p1', { createdAt: new Date().toISOString(), embed: { external: { uri: 'https://example.com/posted' } } })
+  ensureAccount(db!, ALICE)
+  db!.prepare('INSERT INTO follow VALUES (?, ?, ?)').run('at://follow', ALICE, BOB)
+  db!.prepare('UPDATE account SET handle = ? WHERE did = ?').run('bob.example', BOB)
+}
+
+test('a domain opens on the list asked for, or one that has something', async () => {
+  bobsLinks()
+  const alice = await browser().signIn()
+  const domain = async (query = '', who = alice) => (await (await who.send('GET', `/api/domains/www.Example.com${query}`)).json()) as DomainResponse
+  const before = await domain('?list=you')
+  assert.equal(before.domain, 'example.com')
+  assert.deepEqual(before.lists, [{ list: 'everyone', count: 1 }, { list: 'friends', count: 2 }, { list: 'you', count: 0 }])
+  assert.equal(before.open, 'everyone')
+  assert.equal((await domain('?list=friends')).open, 'friends')
+  assert.equal((await domain()).open, 'everyone')
+
+  await alice.save({ url: 'https://example.com/mine' })
+  await alice.save({ url: 'https://elsewhere.net/' })
+  assert.equal((await domain('?list=you')).open, 'you')
+  const { saves } = (await (await alice.send('GET', '/api/saves?domain=example.com')).json()) as SavesResponse
+  assert.deepEqual(saves.map(({ url }) => url), ['https://example.com/mine'])
+
+  const visitor = await domain('?list=friends', browser())
+  assert.deepEqual([visitor.lists, visitor.open], [[{ list: 'everyone', count: 2 }], 'everyone'])
+})
+
+test('opens on friends when only they have links from a domain', async () => {
+  bobsLinks()
+  putPost(db!, BOB, 'p2', { createdAt: new Date().toISOString(), embed: { external: { uri: 'https://posted.net/' } } })
+  const alice = await browser().signIn()
+  assert.equal((await (await alice.send('GET', '/api/domains/posted.net')).json()).open, 'friends')
+})
+
+test('anyone can list a domain, but friends’ links need a sign-in', async () => {
+  bobsLinks()
+  const urls = async (who: ReturnType<typeof browser>, list: string) =>
+    ((await (await who.send('GET', `/api/domains/example.com/links?list=${list}`)).json()) as FeedResponse).links.map(({ url }) => url)
+  const visitor = browser()
+  assert.deepEqual(await urls(visitor, 'everyone'), ['https://example.com/saved'])
+  assert.equal((await visitor.send('GET', '/api/domains/example.com/links?list=friends')).status, 401)
+  assert.equal((await visitor.send('GET', '/api/domains/example.com/links?list=you')).status, 400)
+  assert.equal((await visitor.send('GET', '/api/domains/not%20a%20domain')).status, 400)
+  assert.deepEqual(await urls(await visitor.signIn(), 'friends'), ['https://example.com/posted', 'https://example.com/saved'])
+})
+
+test('an account’s posts show only to those who follow it, and its titles to nobody', async () => {
+  bobsLinks()
+  const visitor = browser()
+  const get = async (account: string) => (await (await visitor.send('GET', `/api/accounts/${account}`)).json()) as AccountResponse
+  const seen = await get('Bob.example')
+  assert.deepEqual(seen.account, { did: BOB, handle: 'bob.example' })
+  assert.deepEqual([seen.includesShares, seen.links.length], [false, 1])
+  assert.ok(!JSON.stringify(seen).includes('Relabelled'))
+  await visitor.signIn()
+  const followed = await get(encodeURIComponent(BOB))
+  assert.deepEqual([followed.includesShares, followed.links.length], [true, 2])
+  setAccountStatus(db!, BOB, 'deactivated')
+  assert.equal((await visitor.send('GET', '/api/accounts/bob.example')).status, 404)
+  assert.equal((await visitor.send('GET', '/api/accounts/nobody.example')).status, 404)
 })
 
 test('asks for a new sign-in once the account’s server ends the session', async () => {

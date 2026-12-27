@@ -169,6 +169,20 @@ Saves and shares by accounts the viewer follows, newest first, grouped by link. 
 
 While the followed accounts are still being read, the page shows what it has and how far along it is.
 
+## Domains and accounts
+
+Every link shows its title, which opens the page, and beside it its domain, which opens the domain's page. The domain stays visible everywhere, even on its own page, because it says where a link comes from. Every account name opens that account's page.
+
+**A domain** has up to three lists, with a count for each: everyone's saves, saves and shares by accounts the viewer follows, and the viewer's own saves. It opens on the list the viewer came from, or if that is empty, the first that isn't. Most domains have only one saved link. Signed-out viewers see only the first list.
+
+- "Everyone" leaves out shares, since we hold them only for accounts that signed-in people follow. So "Friends" can have links that "Everyone" does not.
+- "You" is the same list as Your saves, narrowed to the domain, so saves can be edited there. A link saved twice counts twice.
+- A domain is an exact host without its `www.`, whatever the port. That suits `someone.substack.com` but mixes unrelated people on `github.com`.
+
+**An account** has one list: its saves, plus its shares if the viewer follows it. The page can be opened by handle or DID.
+
+Both show page titles, never another account's saver's title.
+
 ## Auth and writes
 
 The backend holds all OAuth tokens. The browser gets an HTTP-only session cookie and never sees them. Any atproto account can sign in.
@@ -201,7 +215,10 @@ JSON only, all under `/api`. The web app has no other way in, so iOS can use the
 |---|---|
 | `GET /api/popular` | Popular links. 503 with `index_not_ready` during a rebuild |
 | `GET /api/feed` | Friends feed, 50 links at a time |
-| `GET /api/saves` | The viewer's saves, newest first, 50 at a time |
+| `GET /api/saves` | The viewer's saves, newest first, 50 at a time. `?domain=` narrows them |
+| `GET /api/domains/:domain` | The domain's lists, with counts, and which to open given `?list=` |
+| `GET /api/domains/:domain/links` | One list, 50 links at a time: `?list=everyone` or `friends` |
+| `GET /api/accounts/:account` | An account's links by handle or DID, 50 at a time |
 | `POST /api/saves` | Save a link: URL, optional tags, title, description. |
 | `PATCH /api/saves/:rkey` | Edit the saver's title or description |
 | `DELETE /api/saves/:rkey` | Delete a community save and its annotation |
@@ -235,5 +252,3 @@ Ideas to come back to, undecided:
 
 - Suggest accounts while a handle is typed at sign-in.
 - One box that searches your saves and saves a link. It says when you already saved it, and still lets you.
-- Selecting an account name shows that account's other saves.
-- Selecting a domain shows the links from it: yours, your friends' or everyone's, perhaps starting with whichever list you came from.

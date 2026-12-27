@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { Me } from '../shared/api.ts'
 import { call, messageOf } from './api.ts'
+import { AccountPage } from './AccountPage.tsx'
+import { DomainPage } from './DomainPage.tsx'
 import { FriendsPage } from './FriendsPage.tsx'
-import { accountName } from './links.ts'
+import { AccountName } from './names.tsx'
 import { PopularPage } from './PopularPage.tsx'
 import { SavesPage } from './SavesPage.tsx'
 import { SignIn } from './SignIn.tsx'
@@ -38,7 +40,7 @@ export function App() {
         ))}
         {me?.account && (
           <span className="account">
-            {accountName(me.account)} <button className="quiet" onClick={signOut}>Sign out</button>
+            <AccountName account={me.account} /> <button className="quiet" onClick={signOut}>Sign out</button>
           </span>
         )}
       </nav>
@@ -49,6 +51,9 @@ export function App() {
 }
 
 function Page({ me }: { me: Me | null }) {
+  const [, kind, name] = location.pathname.split('/')
+  if (kind === 'account' && name) return <AccountPage account={name} />
+  if (kind === 'domain' && name) return <DomainPage domain={name} canWrite={me?.account?.canWrite ?? false} />
   switch (location.pathname) {
     case '/friends':
       if (!me) return null
