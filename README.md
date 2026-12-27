@@ -2,7 +2,7 @@
 
 Social link saving on [atproto](https://atproto.com). Save links to your own repo, see links from people you follow on Bluesky, and see what's popular across the network.
 
-**Status: all four v1 milestones are built.** Airloom collects saves from the network, shows the week's popular links, lets you sign in to save, edit and delete your own, and shows links saved or shared by the accounts you follow. The design is in [docs/spec.md](docs/spec.md) and the terms are in [GLOSSARY.md](GLOSSARY.md).
+**Status: all four v1 milestones are built.** Airloom collects saves from the network, shows the week's popular links, lets you sign in to save, edit and delete your own, and shows links saved or shared by the accounts you follow. Selecting a domain or an account shows the links from it. The design is in [docs/spec.md](docs/spec.md) and the terms are in [GLOSSARY.md](GLOSSARY.md).
 
 ## Setup
 

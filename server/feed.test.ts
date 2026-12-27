@@ -3,7 +3,8 @@ import { test } from 'node:test'
 import { ensureAccount, setAccountStatus } from './accounts.ts'
 import { FOLLOW } from './circle.ts'
 import { type Db, openIndex } from './db.ts'
-import { friendsFeed, readingProgress } from './feed.ts'
+import { parseDomain } from './domain.ts'
+import { countLinks, friendsFeed, listLinks, readingProgress } from './feed.ts'
 import { ANNOTATION, BOOKMARK, CARD, putRecord } from './records.ts'
 import { deletePost, parsePost, POST, pruneShares, putPost } from './shares.ts'
 
@@ -125,6 +126,37 @@ test('pages through links that share a time without repeats', () => {
   const second = friendsFeed(db, VIEWER, first.cursor!)
   assert.deepEqual([first.links.length, second.links.length, second.cursor], [50, 5, null])
   assert.equal(new Set([...first.links, ...second.links].map((link) => link.url)).size, 55)
+})
+
+test('a domain has its front page and every path, and no look-alike hosts', () => {
+  const db = setUp()
+  const from = ['https://example.com', 'https://www.example.com/a', 'http://example.com/?q=1', 'https://example.com/#/route', 'https://example.com:8080/b']
+  const not = ['https://example.com.au/a', 'https://example.community/', 'https://example.co/', 'https://sub.example.com/a', 'https://example.com-x.net/', 'https://other.net/https://example.com/']
+  for (const [i, url] of [...from, ...not].entries()) save(db, BOB, `s${i}`, i + 1, url)
+  assert.deepEqual(listLinks(db, { domain: 'example.com', shares: false }).links.map(({ url }) => url), from)
+  assert.equal(countLinks(db, { domain: 'example.com', shares: false }), from.length)
+})
+
+test('reads a domain as normalized URLs write it, and nothing else', () => {
+  assert.equal(parseDomain('WWW.Example.com'), 'example.com')
+  assert.equal(parseDomain('bücher.example'), 'xn--bcher-kva.example')
+  for (const text of ['', 'example.com/path', 'example.com?q', 'example.com:8080', 'a b', '%']) assert.equal(parseDomain(text), null, text)
+})
+
+test('narrows links to a domain, to followed accounts and to one account', () => {
+  const db = setUp([BOB])
+  save(db, BOB, 's1', 4, 'https://example.com/both')
+  save(db, CAROL, 's2', 3, 'https://example.com/both')
+  share(db, BOB, 'p1', 2, 'https://example.com/posted')
+  save(db, BOB, 's3', 1, 'https://other.net/')
+  const urls = (filter: Parameters<typeof listLinks>[1]) => listLinks(db, filter).links.map(({ url }) => url.split('/').at(-1) || 'front')
+  const domain = 'example.com'
+  assert.deepEqual(urls({ domain, shares: false }), ['both'])
+  assert.deepEqual(urls({ domain, followedBy: VIEWER, shares: true }), ['posted', 'both'])
+  assert.deepEqual(listLinks(db, { domain, followedBy: VIEWER, shares: true }).links[1]!.activity.map(({ did }) => did), [BOB])
+  assert.equal(countLinks(db, { domain, followedBy: VIEWER, shares: true }), 2)
+  assert.deepEqual(urls({ by: BOB, shares: true }), ['front', 'posted', 'both'])
+  assert.deepEqual(urls({ by: BOB, shares: false }), ['front', 'both'])
 })
 
 test('reports how many followed accounts have been read', () => {

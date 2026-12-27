@@ -13,6 +13,14 @@ export function getAccount(db: Db, did: string) {
     .get(did)
 }
 
+/** An active account, by DID or verified handle. */
+export function findAccount(db: Db, didOrHandle: string) {
+  const column = didOrHandle.startsWith('did:') ? 'did' : 'handle'
+  return db
+    .prepare<[string], { did: string; handle: string | null }>(`SELECT did, handle FROM account WHERE ${column} = ? AND status = 'active'`)
+    .get(column === 'did' ? didOrHandle : didOrHandle.toLowerCase())
+}
+
 export function setIdentity(db: Db, did: string, { pdsUrl, handle }: Identity): void {
   db.prepare('UPDATE account SET pds_url = ?, handle = ? WHERE did = ?').run(pdsUrl, handle, did)
 }

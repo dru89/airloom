@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import type { PopularLink, PopularSaver } from '../shared/api.ts'
-import { accountName, hostOf, withoutScheme } from './links.ts'
+import { AccountName, LinkTitle } from './names.tsx'
 
 const DAY_MS = 24 * 3_600_000
 const NAMES_SHOWN = 2
@@ -48,11 +48,14 @@ function Thread({ link, place }: { link: PopularLink; place: Place }) {
     <li className={open ? 'open' : undefined}>
       <div className="row">
         <div className="link">
-          <a href={link.url}>
-            <strong>{link.pageTitle ?? withoutScheme(link.url)}</strong> <span>{hostOf(link.url)}</span>
-          </a>
+          <LinkTitle url={link.url} title={link.pageTitle} list="everyone" />
           <p>
-            {savers.slice(0, NAMES_SHOWN).map(accountName).join(', ')}
+            {savers.slice(0, NAMES_SHOWN).map((saver, i) => (
+              <span key={saver.did}>
+                {i > 0 && ', '}
+                <AccountName account={saver} />
+              </span>
+            ))}
             {others > 0 && ` and ${others} more`}
           </p>
         </div>
@@ -72,7 +75,7 @@ function Thread({ link, place }: { link: PopularLink; place: Place }) {
           savers.map((saver) => (
             <li className="row" key={saver.did}>
               <div className="saver">
-                <span>{accountName(saver)}</span> <time dateTime={saver.savedAt}>{savedTime(saver)}</time>
+                <AccountName account={saver} /> <time dateTime={saver.savedAt}>{savedTime(saver)}</time>
               </div>
               <div className="track" aria-hidden="true">
                 <Dot left={place(saver.savedAt)} />

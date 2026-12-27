@@ -4,6 +4,7 @@ import bookmarkSchema from '../shared/lexicons/community/lexicon/bookmarks/bookm
 import type { EditSaveRequest, NewSaveRequest, OwnSave } from '../shared/api.ts'
 import { SAVES_PAGE_SIZE } from './config.ts'
 import { type Db, now } from './db.ts'
+import { FROM_DOMAIN } from './domain.ts'
 import { normalizeUrl } from './normalize-url.ts'
 import { ANNOTATION, BOOKMARK, deleteRecord, putRecord, recordUri } from './records.ts'
 import { readRecord } from './repo.ts'
@@ -35,16 +36,17 @@ export interface SavesPage {
   untitled: { id: number; url: string }[]
 }
 
-/** One account's saves, newest first. */
-export function listSaves(db: Db, did: string, cursor?: string): SavesPage {
+/** One account's saves, newest first, from one domain or all of them. */
+export function listSaves(db: Db, did: string, { cursor, domain }: { cursor?: string; domain?: string } = {}): SavesPage {
   // A cursor is the time and record of the last save shown.
   const [time, uri] = cursor?.split('|') ?? []
   const rows = db
-    .prepare<unknown[], Row>(
-      `SELECT * FROM visible_save WHERE did = ? AND (saved_at, record_uri) < (?, ?)
-       ORDER BY saved_at DESC, record_uri DESC LIMIT ?`,
+    .prepare<object, Row>(
+      `SELECT * FROM visible_save
+       WHERE did = @did AND (saved_at, record_uri) < (@time, @uri) ${domain === undefined ? '' : `AND ${FROM_DOMAIN}`}
+       ORDER BY saved_at DESC, record_uri DESC LIMIT @limit`,
     )
-    .all(did, time ?? '~', uri ?? '', SAVES_PAGE_SIZE + 1) // ~ sorts after every time
+    .all({ did, time: time ?? '~', uri: uri ?? '', limit: SAVES_PAGE_SIZE + 1, ...(domain !== undefined && { domain }) }) // ~ sorts after every time
   const page = rows.slice(0, SAVES_PAGE_SIZE)
   const last = page.at(-1)
   return {
@@ -61,6 +63,14 @@ export function listSaves(db: Db, did: string, cursor?: string): SavesPage {
     untitled: page.filter((row) => !row.saver_title).map((row) => ({ id: row.link_id, url: row.original_url })),
     cursor: rows.length > page.length && last ? `${last.saved_at}|${last.record_uri}` : null,
   }
+}
+
+/** How many saves an account has from a domain. Saving a link twice counts twice, as in the list. */
+export function countSaves(db: Db, did: string, domain: string): number {
+  return db
+    .prepare<object, number>(`SELECT count(*) FROM visible_save WHERE did = @did AND ${FROM_DOMAIN}`)
+    .pluck()
+    .get({ did, domain })!
 }
 
 /**

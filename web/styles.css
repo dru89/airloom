@@ -68,16 +68,31 @@ summary { margin-bottom: .5rem; color: var(--faded); font-size: .875rem; cursor:
 .hint { color: var(--faded); font-size: .875rem; }
 [role=alert] { color: var(--madder); }
 
-/* Lists of links: friends and your saves */
+/* A link's title and domain, and account names, wherever they appear */
+
+.title > :first-child { font-weight: 600; }
+.domain, .domain:visited { color: var(--faded); font-size: .875rem; }
+.name, .name:visited { color: inherit; }
+.title a:hover, .name:hover { text-decoration: underline; text-underline-offset: .15em; }
+
+/* The switch on a domain's page */
+
+.switch { gap: .25rem 1.5rem; border-bottom: 1px solid var(--thread); }
+.switch > * { padding: .4rem 0; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.switch > span { color: var(--faded); opacity: .7; }
+.switch a[aria-current] { border-color: var(--madder); }
+.switch a span { color: var(--faded); font-weight: 400; }
+
+/* Lists of links: friends, your saves, a domain and an account */
 
 .links { max-width: 40rem; margin: 0; padding: 0; list-style: none; }
 .links li { margin-bottom: 1.4rem; overflow-wrap: anywhere; }
-.links strong { font-weight: 600; }
-.links li > a span { color: var(--faded); font-size: .875rem; }
 .links p { margin: .15rem 0; }
 .links .description { white-space: pre-line; }
 .links .hint { display: flex; flex-wrap: wrap; gap: 0 .9rem; }
-.links .hint a { text-decoration: underline; text-underline-offset: .15em; }
+.links .did { display: inline-block; }
+.links .did::first-letter { text-transform: uppercase; }
+.links .hint a:not(.name) { text-decoration: underline; text-underline-offset: .15em; }
 .links form { margin: .75rem 0; }
 
 /* The loom */
@@ -94,10 +109,9 @@ button.track { width: 100%; padding: 0; border: 0; background: none; cursor: poi
 .days span { position: absolute; }
 
 .link { padding: .7rem 0; }
-.link a { display: flex; gap: .6rem; align-items: baseline; }
-.link a:hover > * { text-decoration: underline; text-underline-offset: .15em; }
-.link strong { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.link span { flex: none; max-width: 50%; overflow: hidden; color: var(--faded); font-size: .875rem; text-overflow: ellipsis; white-space: nowrap; }
+.link .title { display: flex; gap: .6rem; align-items: baseline; }
+.link .title a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link .domain { flex: none; max-width: 50%; }
 .link p { overflow: hidden; margin: .1rem 0 0; color: var(--faded); font-size: .875rem; text-overflow: ellipsis; white-space: nowrap; }
 
 .line { position: absolute; top: calc(50% - 1px); height: 2px; background: var(--thread); }
@@ -116,7 +130,7 @@ button.track:hover > *, .open .line, .open .dot { background: var(--madder); }
 .loom ul { padding-bottom: .75rem; }
 .loom ul .row { padding: .2rem 0; font-size: .875rem; }
 .saver { display: flex; gap: 1rem; justify-content: space-between; }
-.saver span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saver .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .saver time { color: var(--faded); white-space: nowrap; }
 
 @media (max-width: 44rem) {
@@ -125,8 +139,8 @@ button.track:hover > *, .open .line, .open .dot { background: var(--madder); }
   .track { grid-column: 1; }
   button.track { height: 2.75rem; }
   .link { padding-bottom: 0; }
-  .link a { display: block; }
-  .link strong, .link span { display: block; max-width: none; }
-  .link strong, .link p { overflow-wrap: anywhere; white-space: normal; }
+  .link .title { display: block; }
+  .link .title a { display: block; max-width: none; }
+  .link .title a, .link p { overflow-wrap: anywhere; white-space: normal; }
   .loom ul .track { display: none; } /* the times say enough here */
 }

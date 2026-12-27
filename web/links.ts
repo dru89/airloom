@@ -1,5 +1,5 @@
 export function hostOf(url: string): string {
-  return new URL(url).hostname.replace(/^www\./, '')
+  return new URL(url).hostname.replace(/^www\.(?=.*\.)/, '') // as normalized URLs do
 }
 
 /** What to call a link that has no title. */

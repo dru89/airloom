@@ -6,18 +6,20 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { secureHeaders } from 'hono/secure-headers'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type {
-  EditSaveRequest, ErrorResponse, FeedResponse, Me, NewSaveRequest, PopularResponse, SavesResponse, SignInRequest, SignInResponse,
+  AccountResponse, DomainResponse, EditSaveRequest, ErrorResponse, FeedResponse, Me, NewSaveRequest, PopularResponse, SavesResponse,
+  SignInRequest, SignInResponse,
 } from '../shared/api.ts'
-import { ensureAccount, getAccount } from './accounts.ts'
+import { ensureAccount, findAccount, getAccount } from './accounts.ts'
 import { type Auth, SignInCancelledError, UnknownHandleError } from './auth.ts'
 import { refreshIdentity } from './backfill.ts'
 import { HOST, ORIGIN, POPULAR_WINDOW_DAYS, PORT, SESSION_DAYS, WRITE_ALLOWLIST } from './config.ts'
 import type { Db } from './db.ts'
-import { friendsFeed, readingProgress } from './feed.ts'
+import { parseDomain } from './domain.ts'
+import { countLinks, type FeedPage, follows, friendsFeed, listLinks, readingProgress } from './feed.ts'
 import type { PageFetcher } from './pages.ts'
 import { popularLinks } from './popular.ts'
 import { openRepo, WriteNotAllowedError } from './repo.ts'
-import { createSave, deleteSave, editSave, InvalidSaveError, listSaves, SaveNotFoundError } from './saves.ts'
+import { countSaves, createSave, deleteSave, editSave, InvalidSaveError, listSaves, SaveNotFoundError } from './saves.ts'
 
 const SESSION_COOKIE = 'airloom_session'
 const SIGN_IN_COOKIE = 'airloom_sign_in'
@@ -146,22 +148,69 @@ export function createApp({ getDb, pages, auth, onViewersChanged = () => {}, all
     return c.body(null, 204)
   })
 
+  const feedResponse = (db: Db, { links, cursor }: FeedPage, reading: FeedResponse['reading']): FeedResponse => ({
+    links: links.map(({ url, pageTitle, activity }) => ({ url, pageTitle, activity })),
+    cursor,
+    titlesPending: pages.request(db, links),
+    reading,
+  })
+
   app.get('/api/feed', (c) => {
     const did = requireDid(c)
     const db = index()
-    const { links, cursor } = friendsFeed(db, did, c.req.query('cursor'))
-    return c.json<FeedResponse>({
-      links: links.map(({ url, pageTitle, activity }) => ({ url, pageTitle, activity })),
-      cursor,
-      titlesPending: pages.request(db, links),
-      reading: readingProgress(db, did),
+    return c.json<FeedResponse>(feedResponse(db, friendsFeed(db, did, c.req.query('cursor')), readingProgress(db, did)))
+  })
+
+  app.get('/api/domains/:domain', (c) => {
+    const domain = readDomain(c.req.param('domain'))
+    const did = currentDid(c)
+    const db = index()
+    const lists: DomainResponse['lists'] = [{ list: 'everyone', count: countLinks(db, { domain, shares: false }) }]
+    if (did) {
+      lists.push({ list: 'friends', count: countLinks(db, { domain, followedBy: did, shares: true }) })
+      lists.push({ list: 'you', count: countSaves(db, did, domain) })
+    }
+    const asked = lists.find(({ list }) => list === c.req.query('list'))
+    const open = [asked, ...lists].find((entry) => entry && entry.count > 0)?.list ?? 'everyone'
+    return c.json<DomainResponse>({ domain, lists, open, reading: did ? readingProgress(db, did) : null })
+  })
+
+  app.get('/api/domains/:domain/links', (c) => {
+    const domain = readDomain(c.req.param('domain'))
+    const list = c.req.query('list') ?? 'everyone'
+    const cursor = c.req.query('cursor')
+    if (list === 'friends') {
+      const did = requireDid(c)
+      const db = index()
+      return c.json<FeedResponse>(feedResponse(db, listLinks(db, { domain, followedBy: did, shares: true }, cursor), readingProgress(db, did)))
+    }
+    if (list !== 'everyone') throw new ApiError(400, 'invalid_request', 'list must be everyone or friends')
+    const db = index()
+    return c.json<FeedResponse>(feedResponse(db, listLinks(db, { domain, shares: false }, cursor), null))
+  })
+
+  app.get('/api/accounts/:account', (c) => {
+    const viewer = currentDid(c)
+    const db = index()
+    const account = findAccount(db, c.req.param('account'))
+    if (!account) throw new ApiError(404, 'not_found', 'Airloom has nothing from that account')
+    const includesShares = viewer !== null && follows(db, viewer, account.did)
+    const page = listLinks(db, { by: account.did, shares: includesShares }, c.req.query('cursor'))
+    return c.json<AccountResponse>({
+      account: { did: account.did, handle: account.handle },
+      includesShares,
+      ...feedResponse(db, page, includesShares ? readingProgress(db, viewer) : null),
     })
   })
 
   app.get('/api/saves', (c) => {
     const did = requireDid(c)
+    const only = c.req.query('domain')
     const db = index()
-    const { saves, cursor, untitled } = listSaves(db, did, c.req.query('cursor'))
+    const { saves, cursor, untitled } = listSaves(db, did, {
+      cursor: c.req.query('cursor'),
+      domain: only === undefined ? undefined : readDomain(only),
+    })
     return c.json<SavesResponse>({ saves, cursor, titlesPending: pages.request(db, untitled) })
   })
 
@@ -191,7 +240,7 @@ export function createApp({ getDb, pages, auth, onViewersChanged = () => {}, all
   app.all('/api/*', () => {
     throw new ApiError(404, 'not_found', 'No such route')
   })
-  for (const page of ['/saves', '/friends']) app.get(page, serveStatic({ path: './dist/index.html' }))
+  for (const page of ['/saves', '/friends', '/domain/:domain', '/account/:account']) app.get(page, serveStatic({ path: './dist/index.html' }))
   app.use(serveStatic({ root: './dist' }))
 
   app.onError((err, c) => {
@@ -238,6 +287,12 @@ async function readJson<T>(c: Context, fields: Record<keyof T & string, FieldTyp
     picked[name] = value
   }
   return picked as T
+}
+
+function readDomain(text: string): string {
+  const domain = parseDomain(text)
+  if (!domain) throw new ApiError(400, 'invalid_request', 'That is not a domain')
+  return domain
 }
 
 function readKey(c: Context): string {

@@ -1,55 +1,78 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError, call, messageOf } from './api.ts'
-import { REBUILD_POLL_MS } from './usePopular.ts'
 
-interface Paged {
-  cursor: string | null
-}
+export const TITLES_POLL_MS = 1_500
+export const READING_POLL_MS = 3_000
+const REBUILD_POLL_MS = 5_000
 
 /**
- * Loads a list a page at a time. `reload` after a change; `showMore` adds a page. `pollAfter`
- * says how long to wait before asking again, or null if a page is complete.
+ * Loads something, and again after `reload`. `pollAfter` says how long to wait before asking
+ * again, or null if what came back is complete.
  */
-export function usePages<T extends Paged>(path: string, pollAfter: (page: T) => number | null) {
-  const [loaded, setLoaded] = useState<T[] | null>(null)
+function usePolled<T>(load: (signal: AbortSignal) => Promise<T>, pollAfter: (data: T) => number | null) {
+  const [data, setData] = useState<T | null>(null)
   const [message, setMessage] = useState<string | null>(null)
-  const [count, setCount] = useState(1)
   const [version, setVersion] = useState(0)
 
   useEffect(() => {
     const abort = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
-    const load = async () => {
+    const run = async () => {
       try {
-        const pages: T[] = []
-        while (pages.length < count) {
-          const cursor = pages.at(-1)?.cursor
-          if (cursor === null) break
-          const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''
-          pages.push(await call<T>('GET', path + query, undefined, abort.signal))
-        }
-        setLoaded(pages)
+        const latest = await load(abort.signal)
+        setData(latest)
         setMessage(null)
-        const waits = pages.map(pollAfter).filter((wait) => wait !== null)
-        if (waits.length > 0) timer = setTimeout(load, Math.min(...waits))
+        const wait = pollAfter(latest)
+        if (wait !== null) timer = setTimeout(run, wait)
       } catch (err) {
         if (abort.signal.aborted) return
         setMessage(messageOf(err))
-        if (err instanceof ApiError && err.code === 'index_not_ready') timer = setTimeout(load, REBUILD_POLL_MS)
+        if (err instanceof ApiError && err.code === 'index_not_ready') timer = setTimeout(run, REBUILD_POLL_MS)
       }
     }
-    void load()
+    void run()
     return () => {
       abort.abort()
       clearTimeout(timer)
     }
-  }, [path, pollAfter, count, version])
+  }, [load, pollAfter, version])
 
+  return { data, message, reload: useCallback(() => setVersion((v) => v + 1), []) }
+}
+
+export function useGet<T>(path: string, pollAfter: (data: T) => number | null) {
+  return usePolled(useCallback((signal: AbortSignal) => call<T>('GET', path, undefined, signal), [path]), pollAfter)
+}
+
+/** Loads a list a page at a time. `reload` after a change; `showMore` adds a page. */
+export function usePages<T extends { cursor: string | null }>(path: string, pollAfter: (page: T) => number | null) {
+  const [count, setCount] = useState(1)
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const pages: T[] = []
+      while (pages.length < count) {
+        const cursor = pages.at(-1)?.cursor
+        if (cursor === null) break
+        const query = cursor ? `${path.includes('?') ? '&' : '?'}cursor=${encodeURIComponent(cursor)}` : ''
+        pages.push(await call<T>('GET', path + query, undefined, signal))
+      }
+      return pages
+    },
+    [path, count],
+  )
+  const pollPages = useCallback(
+    (pages: T[]) => {
+      const waits = pages.map(pollAfter).filter((wait) => wait !== null)
+      return waits.length > 0 ? Math.min(...waits) : null
+    },
+    [pollAfter],
+  )
+  const { data: pages, message, reload } = usePolled(load, pollPages)
   return {
-    pages: loaded,
-    hasMore: loaded?.at(-1)?.cursor != null,
+    pages,
+    hasMore: pages?.at(-1)?.cursor != null,
     message,
-    reload: useCallback(() => setVersion((v) => v + 1), []),
+    reload,
     showMore: useCallback(() => setCount((c) => c + 1), []),
   }
 }
