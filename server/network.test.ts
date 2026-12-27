@@ -261,7 +261,7 @@ test('knows when an index needs a rebuild', () => {
   assert.match(rebuildReason(db)!, /no cursor/, 'a cursor from another host does not count')
   saveCursor(db, SAVES_STREAM, 1)
   db.pragma('user_version = 0')
-  assert.match(rebuildReason(db)!, /schema/)
+  assert.match(rebuildReason(db)!, /too old/)
 })
 
 test('the stream resumes from its cursor, applies events and moves the cursor', async () => {

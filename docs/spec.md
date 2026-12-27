@@ -89,6 +89,13 @@ Two SQLite files. `index.db` can be deleted and rebuilt at any time. `auth.db` c
 | `sync_cursor` | `stream` PK, `seq`, `updated_at` |
 | `backfill_failure` | `did` and `collection` as a joint PK, `error`, `failed_at` |
 
+**Changing a layout.** Each file's layout is a list of SQL steps in code, and its `user_version` records the last one applied. A new file runs the whole list and an old one runs the rest, before anything is served. They run in one transaction, so a failure leaves the file as it was.
+
+- Add a step for any change that SQL alone can make. This keeps page titles, and saves from repos that can't be read today.
+- If a change to `index.db` needs records read again, rebuild it: fold the steps into one with a higher `first` version. Older files are then rebuilt on the next start. The same shortens a list that has grown long.
+- Steps only go forward. A file newer than the code, as after switching branches, is refused and left alone.
+- `auth.db` can only ever be migrated. It is copied first, with the same permissions, to `auth.db.before-upgrade.db`. The next start that has nothing to upgrade deletes the copy, since it holds live tokens.
+
 **auth.db**: OAuth state, OAuth sessions keyed by DID, and browser sessions. Browser tokens are stored hashed. Only one process may open it, because an OAuth refresh token works once.
 
 Notes:
@@ -122,7 +129,7 @@ Step 2 runs whenever someone joins the circle, not just in a rebuild: at sign-in
 
 **Restart.** Resume from the stored cursor. Bluesky's hosted instances keep only 36 hours, so if the cursor is older, run a rebuild instead. Also rebuild if Jetstream refuses the cursor or says it is beyond the newest event (`FutureCursor`), since the client would then drop every event as already seen. Sequence numbers belong to one Jetstream host, so the cursor's name includes the host, and changing hosts causes a rebuild. The saves cursor is written only when a backfill finishes, so an interrupted one starts over. If only the circle's cursor is bad, only the circle is read again. Archive replay would also work, but it needs an API token and this dataset is small.
 
-**Rebuild.** `npm run rebuild` deletes `index.db` and runs the backfill. It opens `auth.db` read-only, to learn whose circle to read. Page titles are fetched again as needed.
+**Rebuild.** `npm run rebuild` deletes `index.db` and runs the backfill. This is for recovery, not for ordinary layout changes; see Data model. It opens `auth.db` read-only, to learn whose circle to read. Page titles are fetched again as needed.
 
 **Deletes and account status.** Record deletes remove rows. A deleted account loses all its rows. A deactivated, suspended or taken-down account keeps its rows but is hidden from every query until it is active again. Read its repo again when it returns, because a rebuild while it was away could not.
 

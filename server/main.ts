@@ -35,9 +35,8 @@ async function replaceIndex(old: Db): Promise<Db> {
   return served
 }
 
-/** Opens an index the stream can resume from, rebuilding it if needed. */
-async function prepareIndex(): Promise<Db> {
-  const db = openIndex(INDEX_DB)
+/** Gives an index the stream can resume from, rebuilding this one if needed. */
+async function prepareIndex(db: Db): Promise<Db> {
   const reason = rebuildReason(db)
   if (reason) {
     console.log(`Rebuilding: ${reason}`)
@@ -50,8 +49,9 @@ async function prepareIndex(): Promise<Db> {
 }
 
 async function run(): Promise<void> {
+  const opened = openIndex(INDEX_DB) // before serving, so that a failed upgrade stops here
   const { server, circle } = await serveApp()
-  let db = await prepareIndex()
+  let db = await prepareIndex(opened)
   let rejections = 0
   while (true) {
     const { seq, updated_at } = loadCursor(db, SAVES_STREAM)!

@@ -13,7 +13,7 @@ You will need Node 24 or later.
 
 Then open http://127.0.0.1:3000. The page shows a message until the index is ready.
 
-The first start reads every save on the network into `index.db`, which takes a few minutes, then follows new ones until you press Ctrl-C. Later starts resume where the last one stopped, or rebuild if that was more than 36 hours ago or the database layout has changed. This only reads public data and needs no account.
+The first start reads every save on the network into `index.db`, which takes a few minutes, then follows new ones until you press Ctrl-C. Later starts resume where the last one stopped, or rebuild if that was more than 36 hours ago. If the database layout has changed, the files are upgraded in place. This only reads public data and needs no account.
 
 In another terminal:
 
