@@ -3,7 +3,7 @@ import { parseRawRecord } from '@bsky/jetstream'
 import { ensureAccount, getAccount, setAccountStatus, setIdentity } from './accounts.ts'
 import {
   BACKFILL_CONCURRENCY, CURSOR_MAX_AGE_HOURS, DEFAULT_MAX_WAIT_MS, FAILURE_RETRY_HOURS, FAILURE_RETRY_MAX_HOURS, INDEX_DB,
-  REBUILD_MAX_WAIT_MS, RELAY_URL, RETRY_DELAYS_MS,
+  REBUILD_MAX_WAIT_MS, RELAY_REST_MS, RELAY_URL, RETRY_DELAYS_MS,
 } from './config.ts'
 import { currentSeq, loadCursor, SAVES_STREAM, saveCursor } from './cursor.ts'
 import { type Db, deleteIndex, isTooOld, now, openIndex } from './db.ts'
@@ -232,16 +232,39 @@ const INACTIVE = ['deactivated', 'deleted', 'suspended', 'takendown']
 export async function inactiveStatus(pdsUrl: string, did: string): Promise<string | null> {
   const own = await repoStatus(pdsUrl, did)
   if (own) return own.active ? null : (own.status ?? 'inactive')
-  const relay = await repoStatus(RELAY_URL, did)
+  const relay = await askRelay(did)
   return relay && !relay.active && relay.status && INACTIVE.includes(relay.status) ? relay.status : null
 }
 
-async function repoStatus(service: string, did: string): Promise<{ active: boolean; status?: string } | null> {
+interface RepoStatus {
+  active: boolean
+  status?: string
+}
+
+let relayTurn: Promise<unknown> = Promise.resolve()
+let relayRestsUntil = 0
+
+/** Asks the relay one question at a time, so that a batch of failures doesn't look like an attack. */
+function askRelay(did: string): Promise<RepoStatus | null> {
+  const answer = relayTurn.then(() =>
+    Date.now() < relayRestsUntil
+      ? null
+      : repoStatus(RELAY_URL, did, () => {
+          relayRestsUntil = Date.now() + RELAY_REST_MS
+        }),
+  )
+  relayTurn = answer
+  return answer
+}
+
+/** Null if the service can't say. `onSilence` is called if it didn't answer at all. */
+async function repoStatus(service: string, did: string, onSilence?: () => void): Promise<RepoStatus | null> {
   try {
     const { active, status } = (await fetchJson(xrpcUrl(service, 'com.atproto.sync.getRepoStatus', { did }))) as any
     if (typeof active !== 'boolean') return null
     return typeof status === 'string' ? { active, status } : { active }
-  } catch {
+  } catch (err) {
+    if (!(err instanceof HttpError)) onSilence?.()
     return null
   }
 }

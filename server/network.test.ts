@@ -260,6 +260,28 @@ test('asks the relay about a repo its PDS cannot find, and believes only a clear
   assert.deepEqual(await afterReading(noRepo), kept)
 })
 
+test('asks the relay one question at a time, and none for a while once it is silent', async (t) => {
+  t.after(() => mock.timers.reset())
+  const { inactiveStatus } = await import('./backfill.ts')
+  let [running, most, asked, silent] = [0, 0, 0, false]
+  hosts['pds.example'] = () => { throw httpError(400) }
+  hosts['relay.example'] = async () => {
+    asked++
+    most = Math.max(most, ++running)
+    await new Promise((resolve) => setTimeout(resolve, 2))
+    running--
+    if (silent) throw new Error('timed out')
+    return { active: false, status: 'deleted' }
+  }
+  const askFive = () => Promise.all(Array.from({ length: 5 }, () => inactiveStatus('https://pds.example', ALICE)))
+  assert.deepEqual([await askFive(), asked, most], [Array(5).fill('deleted'), 5, 1])
+  silent = true
+  assert.deepEqual([await askFive(), asked], [Array(5).fill(null), 6])
+  silent = false
+  mock.timers.enable({ apis: ['Date'], now: Date.now() + 61_000 })
+  assert.deepEqual([await askFive(), asked], [Array(5).fill('deleted'), 11])
+})
+
 test('waits longer after each failure in a row, up to a week', () => {
   const db = openIndex(':memory:')
   const waits = Array.from({ length: 10 }, () => {

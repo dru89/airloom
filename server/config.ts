@@ -23,6 +23,8 @@ export const FAILURE_RETRY_HOURS = 1
 export const FAILURE_RETRY_MAX_HOURS = 7 * 24
 /** How often to look for failures that are due. */
 export const FAILURE_CHECK_MS = 60_000
+/** How long to leave the relay alone after it doesn't answer. */
+export const RELAY_REST_MS = 60_000
 
 /** Only this machine can reach the server. */
 export const HOST = '127.0.0.1'
