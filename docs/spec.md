@@ -176,6 +176,8 @@ Airloom only reads Semble cards, since they also belong to Semble collections. E
 
 Saves and shares by accounts the viewer follows, newest first, grouped by link. Each entry names an account once and says whether it saved the link, posted it or both. "Posted" links to the Bluesky post. Repeat saves and shares collapse to the latest of each. The viewer's own saves and shares are left out. Like Popular, it shows the page title and never a saver's.
 
+One busy account must not bury the rest, so each account gets its newest three links a day (in UTC), and the last of those carries a line such as "12 more from @name" that opens the others in place. A link from two or more followed accounts is always shown and doesn't count toward anyone's three. Folding by day still works when two busy accounts take turns, where collapsing runs of links would not. A cursor holds the time its first page was read, and later pages ignore anything newer, so new links can't move others in or out of a fold between pages. A domain's Friends list isn't folded.
+
 While the followed accounts are still being read, the page shows what it has and how far along it is.
 
 ## Domains and accounts

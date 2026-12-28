@@ -39,6 +39,8 @@ export const SESSION_DAYS = 14
 
 export const SAVES_PAGE_SIZE = 50
 export const FEED_PAGE_SIZE = 50
+/** How many links one account gets in the friends feed for a day before the rest are folded away. */
+export const FEED_LINKS_PER_DAY = 3
 
 export const SHARE_DAYS = 30
 /**

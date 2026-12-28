@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react'
-import type { DomainList, FeedActivity, FeedLink, FeedResponse } from '../shared/api.ts'
+import { Fragment, type ReactNode, useState } from 'react'
+import type { DomainList, FeedActivity, FeedLink, FeedResponse, FoldedLinks } from '../shared/api.ts'
+import { accountName } from './links.ts'
 import { AccountName, LinkTitle } from './names.tsx'
-import { READING_POLL_MS, TITLES_POLL_MS, type usePages } from './usePages.ts'
+import { READING_POLL_MS, TITLES_POLL_MS, usePages } from './usePages.ts'
 
 const NAMES_SHOWN = 3
 
@@ -31,7 +32,12 @@ export function LinkList({ feed: { pages, hasMore, message, showMore }, list, wh
       )}
       {links?.length === 0 && !reading && <p>{empty}</p>}
       <ul className="links">
-        {links?.map((link) => <Entry key={link.url} link={link} list={list} who={who} />)}
+        {links?.map((link) => (
+          <Fragment key={link.url}>
+            <Entry link={link} list={list} who={who} />
+            {link.more && <Fold more={link.more} list={list} who={who} />}
+          </Fragment>
+        ))}
       </ul>
       {hasMore && <button className="quiet" onClick={showMore}>Show more</button>}
     </>
@@ -49,6 +55,24 @@ function Entry({ link, list, who }: { link: FeedLink; list: DomainList | null; w
       </p>
     </li>
   )
+}
+
+/** "12 more from @one", which opens them in place. */
+function Fold({ more, ...shown }: { more: FoldedLinks } & Pick<LinkListProps, 'list' | 'who'>) {
+  const [open, setOpen] = useState(false)
+  return (
+    <li className="fold">
+      <button className="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? 'Hide ' : ''}{more.count} more from {accountName(more)}
+      </button>
+      {open && <Folded more={more} {...shown} />}
+    </li>
+  )
+}
+
+function Folded({ more: { did, after }, ...shown }: { more: FoldedLinks } & Pick<LinkListProps, 'list' | 'who'>) {
+  const feed = usePages<FeedResponse>(`/api/feed/more?${new URLSearchParams({ account: did, after })}`, pollFeed)
+  return <LinkList feed={feed} {...shown} empty="These links are gone." />
 }
 
 /** "@one saved this · @two saved and posted this", naming each account once. */
