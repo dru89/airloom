@@ -60,7 +60,7 @@ mock.module('node:dns/promises', {
 mock.method(console, 'log', () => {})
 mock.method(console, 'warn', () => {})
 
-const { rebuild, rebuildReason, refreshIncompleteIdentities, retryFailures, syncRepo } = await import('./backfill.ts')
+const { hasDueFailures, rebuild, rebuildReason, recordFailure, refreshIncompleteIdentities, retryFailures, syncRepo } = await import('./backfill.ts')
 const { Circle, FOLLOW } = await import('./circle.ts')
 const { CIRCLE_STREAM, loadCursor, SAVES_STREAM, saveCursor } = await import('./cursor.ts')
 const { openIndex } = await import('./db.ts')
@@ -145,6 +145,8 @@ const sendTip = () =>
 
 const uris = (db: Db) => db.prepare<[], string>('SELECT record_uri FROM visible_save ORDER BY record_uri').pluck().all()
 const failures = (db: Db) => db.prepare<[], string>('SELECT did FROM backfill_failure').pluck().all()
+/** Makes every failure due, as if its wait were over. */
+const passTime = (db: Db) => db.prepare("UPDATE backfill_failure SET retry_at = ''").run()
 const contents = (db: Db) =>
   db.prepare('SELECT record_uri, normalized_url, original_url, saver_title, source, handle, created_at FROM visible_save ORDER BY record_uri').all()
 
@@ -188,6 +190,9 @@ test('a rebuild carries on past a repo it cannot read, and a retry clears the fa
   assert.deepEqual(failures(db), [BOB])
 
   hosts['pds.example'] = pds
+  await retryFailures(db)
+  assert.equal(uris(db).length, 3, 'not due yet')
+  passTime(db)
   await retryFailures(db)
   assert.equal(uris(db).length, 4)
   assert.deepEqual(failures(db), [])
@@ -234,6 +239,69 @@ test('an inactive account is hidden rather than reported as a failure', async ()
   assert.deepEqual(uris(db), [])
   assert.deepEqual(failures(db), [])
   assert.equal(db.prepare('SELECT count(*) FROM save').pluck().get(), 3)
+})
+
+test('asks the relay about a repo its PDS cannot find, and believes only a clear answer', async () => {
+  const noRepo = () => { throw httpError(400) }
+  /** What is left of Alice's saves and failures after a read that fails. */
+  const afterReading = async (relay: () => unknown) => {
+    const db = openIndex(':memory:')
+    await syncRepo(db, ALICE, [BOOKMARK])
+    ;[hosts['pds.example'], hosts['relay.example']] = [noRepo, relay]
+    await syncRepo(db, ALICE, [BOOKMARK])
+    hosts['pds.example'] = pds
+    return { saves: db.prepare('SELECT count(*) FROM save').pluck().get(), shown: uris(db).length, failures: failures(db).length }
+  }
+  assert.deepEqual(await afterReading(() => ({ active: false, status: 'deleted' })), { saves: 0, shown: 0, failures: 0 })
+  assert.deepEqual(await afterReading(() => ({ active: false, status: 'deactivated' })), { saves: 3, shown: 0, failures: 0 })
+  const kept = { saves: 3, shown: 3, failures: 1 }
+  assert.deepEqual(await afterReading(() => ({ active: true })), kept)
+  assert.deepEqual(await afterReading(() => ({ active: false, status: 'desynchronized' })), kept)
+  assert.deepEqual(await afterReading(noRepo), kept)
+})
+
+test('waits longer after each failure in a row, up to a week', () => {
+  const db = openIndex(':memory:')
+  const waits = Array.from({ length: 10 }, () => {
+    recordFailure(db, ALICE, BOOKMARK, new Error('down'))
+    const retryAt = db.prepare<[], string>('SELECT retry_at FROM backfill_failure').pluck().get()!
+    return Math.round((Date.parse(retryAt) - Date.now()) / 3_600_000)
+  })
+  assert.deepEqual(waits, [1, 2, 4, 8, 16, 32, 64, 128, 168, 168])
+  assert.equal(hasDueFailures(db), false)
+})
+
+test('a repo that recovers is read while the server runs, and the stream then resumes', async () => {
+  const db = openIndex(':memory:')
+  saveCursor(db, SAVES_STREAM, 200)
+  recordFailure(db, ALICE, BOOKMARK, new Error('down'))
+  const asked: (number | undefined)[] = []
+  jetstream.on('connection', (socket, req) => {
+    asked.push(cursorOf(req.url))
+    if (asked.length === 1) socket.send(commitFrame(201, 'delete', 'a1'))
+  })
+  const stop = new AbortController()
+  const running = followSaves(db, stop.signal, 10)
+  await until(() => loadCursor(db, SAVES_STREAM)!.seq === 201)
+  assert.deepEqual([uris(db), asked], [[], [200]], 'not due yet')
+  passTime(db)
+  await until(() => asked.length === 2)
+  assert.equal(uris(db).length, 3)
+  assert.deepEqual([failures(db), asked[1]], [[], 201])
+  stop.abort()
+  assert.equal(await running, 'stopped')
+})
+
+test('stopping during a retry leaves the failure as it was', async () => {
+  const db = openIndex(':memory:')
+  recordFailure(db, ALICE, BOOKMARK, new Error('down'))
+  passTime(db)
+  const row = () => db.prepare('SELECT * FROM backfill_failure').get()
+  const before = row()
+  const stop = new AbortController()
+  hosts['pds.example'] = () => { stop.abort(); throw httpError(502) }
+  await retryFailures(db, stop.signal)
+  assert.deepEqual(row(), before)
 })
 
 test('a handle counts only if it resolves back to the account', async () => {
@@ -302,9 +370,9 @@ const follow = (subject: string) => ({ $type: FOLLOW, subject, createdAt: CREATE
 const circleFrame = (seq: number, did: string, operation: string, collection: string, rkey: string, record?: unknown) =>
   frame('commit', { seq, did, time: CREATED, rev: '3n5jn4iw7lb2p', operation, collection, rkey, ...(record ? { cid: 'bafyreib', record } : {}) })
 /** Runs the circle until the returned function or the end of the test stops it. */
-function runCircle(t: TestContext, db: Db, viewers: () => string[]) {
+function runCircle(t: TestContext, db: Db, viewers: () => string[], checkMs?: number) {
   const stop = new AbortController()
-  const circle = new Circle(viewers)
+  const circle = new Circle(viewers, checkMs)
   const running = circle.run(db, stop.signal)
   const stopCircle = () => (stop.abort(), running)
   t.after(stopCircle)
@@ -431,7 +499,7 @@ test('the circle reads an account again when it returns, or when Jetstream loses
   assert.equal(shared(db).length, 1)
 })
 
-test('the circle records accounts it can’t read, tries them on the next start, and hides inactive ones', async (t) => {
+test('the circle records accounts it can’t read, tries them again when due, and hides inactive ones', async (t) => {
   sendTip()
   repos[ALICE]![FOLLOW] = { f1: follow(BOB), f2: follow(CAROL) }
   repos[BOB]![POST] = { p1: post('https://example.com/bob') }
@@ -448,8 +516,15 @@ test('the circle records accounts it can’t read, tries them on the next start,
   assert.deepEqual(db.prepare('SELECT did, collection FROM backfill_failure').all(), [{ did: BOB, collection: POST }])
   assert.equal(db.prepare('SELECT status FROM account WHERE did = ?').pluck().get(CAROL), 'deactivated')
 
-  hosts['pds.example'] = pds
-  runCircle(t, db, () => [ALICE])
+  let postsAsked = 0
+  hosts['pds.example'] = (url) => {
+    if (url.searchParams.get('collection') === POST) postsAsked++
+    return pds(url)
+  }
+  runCircle(t, db, () => [ALICE], 10)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(postsAsked, 0, 'a restart does not bring it forward')
+  passTime(db)
   await until(() => shared(db).length === 1)
   assert.equal(db.prepare('SELECT count(*) FROM backfill_failure').pluck().get(), 0)
 })

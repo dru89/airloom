@@ -76,7 +76,7 @@ function createGuardedRequest({
   }
   const dispatcher = new Agent({ connect: { lookup, timeout: TIMEOUT_MS } })
 
-  return async function request(url: URL, init: RequestInit) {
+  async function request(url: URL, init: RequestInit) {
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
       throw new BlockedAddressError(`${url.protocol} is not allowed`)
     }
@@ -89,6 +89,7 @@ function createGuardedRequest({
       throw err instanceof Error && err.cause instanceof Error ? err.cause : err
     })
   }
+  return Object.assign(request, { close: () => dispatcher.destroy() })
 }
 
 async function readBody(url: URL, body: AsyncIterable<Uint8Array> | null, maxBytes: number, truncate = false): Promise<Buffer> {
@@ -110,7 +111,7 @@ async function readBody(url: URL, body: AsyncIterable<Uint8Array> | null, maxByt
 export function createGuardedFetch(options: GuardOptions = {}) {
   const request = createGuardedRequest(options)
 
-  return async function guardedFetch(
+  async function guardedFetch(
     input: string,
     { maxBytes = DEFAULT_MAX_BYTES, truncate = false, contentTypes }: GuardedFetchOptions = {},
   ): Promise<GuardedResponse> {
@@ -147,10 +148,15 @@ export function createGuardedFetch(options: GuardOptions = {}) {
       }
     }
   }
+  /**
+   * Ends every request and connection. Undici goes on connecting to a host that doesn't answer,
+   * once for each request that timed out, which would keep the process from exiting.
+   */
+  return Object.assign(guardedFetch, { close: request.close })
 }
 
 export const guardedFetch = createGuardedFetch()
-export type GuardedFetch = typeof guardedFetch
+export type GuardedFetch = (input: string, options?: GuardedFetchOptions) => Promise<GuardedResponse>
 
 /**
  * The same guard with the standard fetch signature, for libraries that send their own requests.

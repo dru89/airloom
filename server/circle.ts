@@ -7,9 +7,9 @@ import { ensureAccount, getAccount, setAccountStatus, setIdentity } from './acco
 import {
   clearFailure, cursorProblem, forEachLimited, inactiveStatus, type ListOptions, listRecords, recordFailure, toRecord, withRetries,
 } from './backfill.ts'
-import { BACKFILL_CONCURRENCY, JETSTREAM_FILTER_CHARS, REBUILD_MAX_WAIT_MS } from './config.ts'
+import { BACKFILL_CONCURRENCY, FAILURE_CHECK_MS, JETSTREAM_FILTER_CHARS, REBUILD_MAX_WAIT_MS } from './config.ts'
 import { CIRCLE_STREAM, currentSeq, saveCursor } from './cursor.ts'
-import type { Db } from './db.ts'
+import { type Db, now } from './db.ts'
 import { isDeletedIdentity, resolveIdentity } from './identity.ts'
 import { isObject, recordTime } from './records.ts'
 import { deletePost, POST, pruneShares, putPost, sharesSince } from './shares.ts'
@@ -29,10 +29,12 @@ const followSchema = l.record('tid', FOLLOW, l.object({}))
 export class Circle {
   #viewers: () => string[]
   #wake = new AbortController()
+  #checkMs: number
 
   /** `viewers` returns the signed-in accounts. */
-  constructor(viewers: () => string[]) {
+  constructor(viewers: () => string[], checkMs = FAILURE_CHECK_MS) {
     this.#viewers = viewers
+    this.#checkMs = checkMs
   }
 
   /** Call when an account signs in or out. */
@@ -44,6 +46,7 @@ export class Circle {
   async run(db: Db, signal: AbortSignal): Promise<void> {
     forgetFailedReads(db)
     const pruning = setInterval(() => pruneShares(db), PRUNE_MS)
+    const retrying = setInterval(() => forgetFailedReads(db) && this.changed(), this.#checkMs)
     while (!signal.aborted) {
       this.#wake = new AbortController()
       const interrupted = AbortSignal.any([signal, this.#wake.signal])
@@ -56,6 +59,7 @@ export class Circle {
       }
     }
     clearInterval(pruning)
+    clearInterval(retrying)
   }
 
   async #follow(db: Db, signal: AbortSignal, interrupted: AbortSignal): Promise<void> {
@@ -95,7 +99,9 @@ export async function readCircle(db: Db, viewers: string[], signal?: AbortSignal
   const list = JSON.stringify(viewers)
   db.transaction(() => {
     db.prepare('DELETE FROM follow WHERE follower_did NOT IN (SELECT value FROM json_each(?))').run(list)
-    db.prepare('DELETE FROM circle_read WHERE collection = ? AND did NOT IN (SELECT value FROM json_each(?))').run(FOLLOW, list)
+    for (const table of ['circle_read', 'backfill_failure']) {
+      db.prepare(`DELETE FROM ${table} WHERE collection = ? AND did NOT IN (SELECT value FROM json_each(?))`).run(FOLLOW, list)
+    }
   })()
   await forEachLimited(unread(db, viewers, FOLLOW), BACKFILL_CONCURRENCY, async (did) => {
     if (!signal?.aborted) await readFollows(db, did, signal)
@@ -103,7 +109,9 @@ export async function readCircle(db: Db, viewers: string[], signal?: AbortSignal
 
   db.transaction(() => {
     db.prepare('DELETE FROM share WHERE did NOT IN (SELECT subject_did FROM follow)').run()
-    db.prepare('DELETE FROM circle_read WHERE collection = ? AND did NOT IN (SELECT subject_did FROM follow)').run(POST)
+    for (const table of ['circle_read', 'backfill_failure']) {
+      db.prepare(`DELETE FROM ${table} WHERE collection = ? AND did NOT IN (SELECT subject_did FROM follow)`).run(POST)
+    }
   })()
   const dids = unread(db, followedDids(db), POST)
   if (dids.length === 0) return
@@ -119,9 +127,11 @@ function unread(db: Db, dids: string[], collection: string): string[] {
   return dids.filter((did) => !isRead.get(did, collection))
 }
 
-/** Makes the next run try again whatever failed before. */
-function forgetFailedReads(db: Db): void {
-  db.prepare('DELETE FROM circle_read WHERE (did, collection) IN (SELECT did, collection FROM backfill_failure)').run()
+/** Makes the next reading of the circle try failures that are due. Returns whether there are any. */
+function forgetFailedReads(db: Db): boolean {
+  return db
+    .prepare('DELETE FROM circle_read WHERE (did, collection) IN (SELECT did, collection FROM backfill_failure WHERE retry_at <= ?)')
+    .run(now()).changes > 0
 }
 
 function markRead(db: Db, did: string, collection: string): void {
@@ -156,7 +166,8 @@ async function readCollection(
   ensureAccount(db, did)
   let pdsUrl = getAccount(db, did)!.pds_url
   try {
-    if (!pdsUrl) {
+    // After a failure, look again: the account may have moved.
+    if (!pdsUrl || db.prepare('SELECT 1 FROM backfill_failure WHERE did = ? AND collection = ?').get(did, collection)) {
       setIdentity(db, did, await withRetries(() => resolveIdentity(did), { maxWaitMs: REBUILD_MAX_WAIT_MS, signal: options.signal }))
       pdsUrl = getAccount(db, did)!.pds_url!
     }

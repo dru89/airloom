@@ -82,8 +82,8 @@ function stats(db: Db): void {
 
 function failures(db: Db): void {
   const rows = db.prepare<[], any>('SELECT * FROM backfill_failure ORDER BY error, did').all()
-  for (const { did, collection, error, failed_at } of rows) {
-    console.log(`${did} ${collection}\n  ${clean(error)} (${failed_at})`)
+  for (const { did, collection, error, failed_at, attempts, retry_at } of rows) {
+    console.log(`${did} ${collection}\n  ${clean(error)} (${failed_at}, attempt ${attempts}, next ${retry_at || 'now'})`)
   }
   console.log(`${rows.length} failures`)
 }
