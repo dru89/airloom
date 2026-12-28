@@ -1,6 +1,6 @@
-import type { FeedActivity, FeedLink } from '../shared/api.ts'
-import { FEED_PAGE_SIZE } from './config.ts'
-import type { Db } from './db.ts'
+import type { FeedActivity, FeedLink, FoldedLinks } from '../shared/api.ts'
+import { FEED_LINKS_PER_DAY, FEED_PAGE_SIZE } from './config.ts'
+import { type Db, now } from './db.ts'
 import { FOLLOW } from './circle.ts'
 import { FROM_DOMAIN } from './domain.ts'
 import { POST, sharesSince } from './shares.ts'
@@ -23,14 +23,14 @@ function activitySql({ followedBy, by, domain, shares }: LinkFilter): string {
     by !== undefined && 'did = @by',
     domain !== undefined && FROM_DOMAIN,
   ].filter(Boolean)
-  const and = (...conditions: string[]) => [...where, ...conditions].join(' AND ') || 'true'
+  const and = (...conditions: string[]) => [...where, ...conditions].join(' AND ')
   return `
 WITH activity AS (
   SELECT 'save' AS kind, link_id, did, handle, original_url, record_uri, saved_at AS at FROM visible_save
-  WHERE ${and()}
+  WHERE ${and('saved_at <= @asOf')}
   ${shares ? `UNION ALL
   SELECT 'share', link_id, did, handle, original_url, record_uri, shared_at FROM visible_share
-  WHERE ${and('shared_at > @since')}` : ''}
+  WHERE ${and('shared_at > @since', 'shared_at <= @asOf')}` : ''}
 )`
 }
 
@@ -50,32 +50,62 @@ export interface FeedPage {
   cursor: string | null
 }
 
-/** Links from followed accounts, the most recently saved or shared first. */
+/**
+ * Links from followed accounts, the most recently saved or shared first. Each account gets a few
+ * links a day, and the rest are folded behind the last of them. A link from several accounts is
+ * always shown, and doesn't use up anyone's few.
+ */
 export function friendsFeed(db: Db, viewer: string, cursor?: string): FeedPage {
-  return listLinks(db, { followedBy: viewer, shares: true }, cursor)
+  return readPage(db, { followedBy: viewer, shares: true }, `accounts > 1 OR place <= ${FEED_LINKS_PER_DAY}`, cursor)
+}
+
+/** The links folded behind one, given the `did` and `after` that came with it. */
+export function foldedLinks(db: Db, viewer: string, { did, after }: Pick<FoldedLinks, 'did' | 'after'>, cursor = after): FeedPage {
+  const folded = `accounts = 1 AND place > ${FEED_LINKS_PER_DAY} AND did = @did AND day = substr(@after, 1, 10)`
+  const { links, cursor: next } = readPage(db, { followedBy: viewer, shares: true }, folded, cursor, { did, after })
+  return { links: links.map((link) => ({ ...link, more: null })), cursor: next }
 }
 
 export function countLinks(db: Db, filter: LinkFilter): number {
   return db
     .prepare<object, number>(`${activitySql(filter)} SELECT count(DISTINCT link_id) FROM activity`)
     .pluck()
-    .get(parameters(filter))!
+    .get(parameters(filter, now()))!
 }
 
-const parameters = ({ shares, ...named }: LinkFilter) => ({ ...named, ...(shares && { since: sharesSince() }) })
+const parameters = ({ shares, ...named }: LinkFilter, asOf: string) => ({ ...named, asOf, ...(shares && { since: sharesSince() }) })
 
 /** Links with activity that passes the filter, the most recent first. */
 export function listLinks(db: Db, filter: LinkFilter, cursor?: string): FeedPage {
+  const { links, cursor: next } = readPage(db, filter, 'true', cursor)
+  return { links: links.map((link) => ({ ...link, more: null })), cursor: next }
+}
+
+/**
+ * A page of links that pass a condition on `accounts`, how many accounts a link is from, and
+ * `place`, its position among the links only its account had that `day`, in UTC.
+ */
+function readPage(db: Db, filter: LinkFilter, condition: string, cursor?: string, extra: object = {}): FeedPage {
   const withActivity = activitySql(filter)
-  // A cursor is the time and link of the last entry shown.
-  const [time, id] = cursor?.split('|') ?? []
+  // A cursor is the time and link of the last entry shown, then when the first page was read.
+  // Later pages ignore anything newer than that, which could move links in or out of a fold.
+  const [time, id, asOf = now()] = cursor?.split('|') ?? []
+  const named = parameters(filter, asOf)
   const page = db
-    .prepare<object, { link_id: number; newest: string }>(
-      `${withActivity}
-       SELECT link_id, max(at) AS newest FROM activity GROUP BY link_id
-       HAVING (newest, link_id) < (@time, @id) ORDER BY newest DESC, link_id DESC LIMIT @limit`,
+    .prepare<object, { link_id: number; newest: string; accounts: number; place: number; total: number }>(
+      `${withActivity},
+       grouped AS (
+         SELECT link_id, max(at) AS newest, substr(max(at), 1, 10) AS day, min(did) AS did, count(DISTINCT did) AS accounts
+         FROM activity GROUP BY link_id
+       ),
+       placed AS (
+         SELECT *, row_number() OVER (theirs ORDER BY newest DESC, link_id DESC) AS place, count(*) OVER theirs AS total
+         FROM grouped WINDOW theirs AS (PARTITION BY accounts > 1, did, day)
+       )
+       SELECT link_id, newest, accounts, place, total FROM placed
+       WHERE (${condition}) AND (newest, link_id) < (@time, @id) ORDER BY newest DESC, link_id DESC LIMIT @limit`,
     )
-    .all({ ...parameters(filter), time: time ?? '~', id: Number(id) || 0, limit: FEED_PAGE_SIZE + 1 }) // ~ sorts after every time
+    .all({ ...named, ...extra, time: time ?? '~', id: Number(id) || 0, limit: FEED_PAGE_SIZE + 1 }) // ~ sorts after every time
   const shown = page.slice(0, FEED_PAGE_SIZE)
   const rows = db
     .prepare<object, Row>(
@@ -83,15 +113,23 @@ export function listLinks(db: Db, filter: LinkFilter, cursor?: string): FeedPage
        SELECT activity.*, link.page_title FROM activity JOIN link ON link.id = link_id
        WHERE link_id IN (SELECT value FROM json_each(@ids)) ORDER BY at DESC`,
     )
-    .all({ ...parameters(filter), ids: JSON.stringify(shown.map((row) => row.link_id)) })
+    .all({ ...named, ids: JSON.stringify(shown.map((row) => row.link_id)) })
   const byLink = Map.groupBy(rows, (row) => row.link_id)
-  const last = shown.at(-1)
+  const cursorAt = (row: { newest: string; link_id: number }) => `${row.newest}|${row.link_id}|${asOf}`
   return {
-    links: shown.map(({ link_id }) => {
-      const activity = byLink.get(link_id)!
-      return { id: link_id, url: activity[0]!.original_url, pageTitle: activity[0]!.page_title, activity: latestPerAccount(activity) }
+    links: shown.map((row) => {
+      const activity = byLink.get(row.link_id)!
+      const { did, handle, original_url, page_title } = activity[0]!
+      const isLastBeforeFold = row.accounts === 1 && row.place === FEED_LINKS_PER_DAY && row.total > FEED_LINKS_PER_DAY
+      return {
+        id: row.link_id,
+        url: original_url,
+        pageTitle: page_title,
+        activity: latestPerAccount(activity),
+        more: isLastBeforeFold ? { did, handle, count: row.total - FEED_LINKS_PER_DAY, after: cursorAt(row) } : null,
+      }
     }),
-    cursor: page.length > shown.length && last ? `${last.newest}|${last.link_id}` : null,
+    cursor: page.length > shown.length ? cursorAt(shown.at(-1)!) : null,
   }
 }
 

@@ -84,6 +84,17 @@ export interface FeedLink {
   pageTitle: string | null
   /** Newest first. At most one save and one share per account. */
   activity: FeedActivity[]
+  /** Set on the last link shown from an account that has more that day. Only the friends feed folds. */
+  more: FoldedLinks | null
+}
+
+/** Links only this account saved or posted, left out of the friends feed so it can't fill it. */
+export interface FoldedLinks {
+  did: string
+  handle: string | null
+  count: number
+  /** Pass to `/api/feed/more`, with `did` as `account`, to list them. */
+  after: string
 }
 
 export interface FeedResponse {

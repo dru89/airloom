@@ -94,6 +94,8 @@ summary { margin-bottom: .5rem; color: var(--faded); font-size: .875rem; cursor:
 .links .did::first-letter { text-transform: uppercase; }
 .links .hint a:not(.name) { text-decoration: underline; text-underline-offset: .15em; }
 .links form { margin: .75rem 0; }
+.fold { font-size: .875rem; }
+.fold .links { margin-top: .9rem; padding-left: 1rem; border-left: 2px solid var(--faded); font-size: 1rem; }
 
 /* The loom */
 
