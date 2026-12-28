@@ -3,7 +3,7 @@ import { createServer, type RequestListener } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test, type TestContext } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { PAGE_MAX_BYTES } from './config.ts'
+import { PAGE_CONCURRENCY_PER_HOST, PAGE_MAX_BYTES } from './config.ts'
 import { openIndex } from './db.ts'
 import { BlockedAddressError, createGuardedFetch } from './guarded-fetch.ts'
 import { fetchPage, PageFetcher, parsePage } from './pages.ts'
@@ -114,6 +114,28 @@ test('drops a result when a rebuild has closed the index', async () => {
   })
   pages.request(db, [{ id: 1, url: 'https://example.com' }])
   await new Promise((resolve) => setTimeout(resolve, 5))
+})
+
+test('fetches from many sites at once, but only a few pages from each', async () => {
+  const db = openIndex(':memory:')
+  const insert = db.prepare('INSERT INTO link (id, normalized_url) VALUES (?, ?)')
+  const links = Array.from({ length: 50 }, (_, id) => ({ id: id + 1, url: id < 40 ? `https://big.example/${id}` : `https://site${id}.example/` }))
+  for (const { id, url } of links) insert.run(id, url)
+  const running: string[] = []
+  let [most, mostFromBig, fetches] = [0, 0, 0]
+  const pages = new PageFetcher(async (url) => {
+    fetches++
+    running.push(new URL(url).host)
+    most = Math.max(most, running.length)
+    mostFromBig = Math.max(mostFromBig, running.filter((host) => host === 'big.example').length)
+    await new Promise((resolve) => setTimeout(resolve, 2))
+    running.splice(running.indexOf(new URL(url).host), 1)
+    throw new Error('down')
+  })
+  pages.request(db, links)
+  await pages.settled(links, 2_000)
+  assert.equal(pages.request(db, links), false)
+  assert.deepEqual([fetches, mostFromBig, most], [50, PAGE_CONCURRENCY_PER_HOST, PAGE_CONCURRENCY_PER_HOST + 10])
 })
 
 async function serve(t: TestContext, listener: RequestListener): Promise<string> {

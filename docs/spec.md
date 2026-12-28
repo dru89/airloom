@@ -155,7 +155,7 @@ A save shows the saver's title, then the page title, then the URL. Popular shows
 Fetch page titles lazily, for links that are about to be displayed. Backfill brings in thousands of links that nobody will look at.
 
 - Use the page's `og:title`, then its `<title>`. The first usually leaves out the site's name.
-- The API answers at once with the titles it has and sets `titlesPending`, so a slow page never holds up the list. The client asks again until that is false.
+- The API waits up to a second for missing titles, so that most lists arrive complete and titles rarely change on screen. After that it answers with what it has and sets `titlesPending`, so a slow page never holds up the list. The client asks again until that is false. Fetching 24 pages at once, but only 8 from any one site, about 80–90% of the titles in a list from many sites arrived within the second when measured. With 8 in all it was under half. A page for one slow site still fills in as you watch.
 - Use only pages that answer 200, since error and bot-check pages have titles of their own. Leave a failed page alone for a day.
 
 ## Popular

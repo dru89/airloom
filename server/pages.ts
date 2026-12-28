@@ -1,5 +1,6 @@
+import { setTimeout as sleep } from 'node:timers/promises'
 import { Parser } from 'htmlparser2'
-import { PAGE_CONCURRENCY, PAGE_MAX_BYTES, PAGE_RETRY_HOURS } from './config.ts'
+import { PAGE_CONCURRENCY, PAGE_CONCURRENCY_PER_HOST, PAGE_MAX_BYTES, PAGE_RETRY_HOURS } from './config.ts'
 import { type Db, now } from './db.ts'
 import { type GuardedFetch, guardedFetch } from './guarded-fetch.ts'
 
@@ -76,7 +77,8 @@ export class PageFetcher {
   #fetch: GuardedFetch
   #queue: { db: Db; id: number; url: string }[] = []
   #wanted = new Set<number>()
-  #running = 0
+  /** The host of each page being fetched now. */
+  #running: string[] = []
 
   constructor(fetch: GuardedFetch = guardedFetch) {
     this.#fetch = fetch
@@ -98,8 +100,14 @@ export class PageFetcher {
       this.#wanted.add(id)
       this.#queue.push({ db, id, url })
     }
-    while (this.#running < PAGE_CONCURRENCY && this.#queue.length > 0) void this.#work()
+    this.#start()
     return pending
+  }
+
+  /** Waits until none of these links are being fetched, or the time is up. */
+  async settled(links: { id: number }[], maxMs: number): Promise<void> {
+    const until = Date.now() + maxMs
+    while (Date.now() < until && links.some(({ id }) => this.#wanted.has(id))) await sleep(25)
   }
 
   /** Drops everything asked for so far. Link ids mean nothing once the index is replaced. */
@@ -108,17 +116,29 @@ export class PageFetcher {
     this.#wanted.clear()
   }
 
-  async #work(): Promise<void> {
-    this.#running++
-    for (let next = this.#queue.shift(); next; next = this.#queue.shift()) {
-      const { db, id, url } = next
-      const page = await fetchPage(url, this.#fetch).catch(() => null)
-      if (!db.open) continue // a rebuild replaced this index meanwhile
-      db.prepare(
-        'UPDATE link SET page_title = ?, page_description = ?, fetch_status = ?, fetched_at = ? WHERE id = ?',
-      ).run(page?.title ?? null, page?.description ?? null, page ? 'ok' : 'failed', now(), id)
-      this.#wanted.delete(id)
+  /** Starts as many queued fetches as the limits allow. */
+  #start(): void {
+    while (this.#running.length < PAGE_CONCURRENCY) {
+      const next = this.#queue.findIndex(({ url }) => this.#running.filter((host) => host === hostOf(url)).length < PAGE_CONCURRENCY_PER_HOST)
+      if (next === -1) return
+      const [page] = this.#queue.splice(next, 1)
+      const host = hostOf(page!.url)
+      this.#running.push(host)
+      void this.#fetchTitle(page!).finally(() => {
+        this.#running.splice(this.#running.indexOf(host), 1)
+        this.#start()
+      })
     }
-    this.#running--
+  }
+
+  async #fetchTitle({ db, id, url }: { db: Db; id: number; url: string }): Promise<void> {
+    const page = await fetchPage(url, this.#fetch).catch(() => null)
+    if (!db.open) return // a rebuild replaced this index meanwhile
+    db.prepare(
+      'UPDATE link SET page_title = ?, page_description = ?, fetch_status = ?, fetched_at = ? WHERE id = ?',
+    ).run(page?.title ?? null, page?.description ?? null, page ? 'ok' : 'failed', now(), id)
+    this.#wanted.delete(id)
   }
 }
+
+const hostOf = (url: string) => new URL(url).host

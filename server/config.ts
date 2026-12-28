@@ -48,7 +48,11 @@ export const POPULAR_MIN_ACCOUNTS = 2
 export const POPULAR_LIMIT = 50
 
 export const PAGE_MAX_BYTES = 1_000_000
-export const PAGE_CONCURRENCY = 8
+export const PAGE_CONCURRENCY = 24
+/** A domain's page can want 50 pages from one site, which shouldn't get them all at once. */
+export const PAGE_CONCURRENCY_PER_HOST = 8
+/** How long a list waits for missing titles. Most arrive in time, so few change on screen. */
+export const TITLE_WAIT_MS = 1_000
 /** How long to leave a page alone after failing to read it. */
 export const PAGE_RETRY_HOURS = 24
 

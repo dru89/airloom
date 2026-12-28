@@ -12,7 +12,7 @@ import type {
 import { ensureAccount, findAccount, getAccount } from './accounts.ts'
 import { type Auth, SignInCancelledError, UnknownHandleError } from './auth.ts'
 import { refreshIdentity } from './backfill.ts'
-import { HOST, ORIGIN, POPULAR_WINDOW_DAYS, PORT, SESSION_DAYS, WRITE_ALLOWLIST } from './config.ts'
+import { HOST, ORIGIN, POPULAR_WINDOW_DAYS, PORT, SESSION_DAYS, TITLE_WAIT_MS, WRITE_ALLOWLIST } from './config.ts'
 import type { Db } from './db.ts'
 import { parseDomain } from './domain.ts'
 import { countLinks, type FeedPage, follows, friendsFeed, listLinks, readingProgress } from './feed.ts'
@@ -88,10 +88,17 @@ export function createApp({ getDb, pages, auth, onViewersChanged = () => {}, all
     return did
   }
 
-  app.get('/api/popular', (c) => {
-    const db = index()
-    const links = popularLinks(db)
-    const titlesPending = pages.request(db, links)
+  /** Reads a list, giving titles it lacks a moment to arrive. */
+  async function withTitles<T>(read: (db: Db) => T, linksIn: (list: T) => { id: number; url: string }[]): Promise<{ list: T; titlesPending: boolean }> {
+    const list = read(index())
+    if (!pages.request(index(), linksIn(list))) return { list, titlesPending: false }
+    await pages.settled(linksIn(list), TITLE_WAIT_MS)
+    const latest = read(index()) // a rebuild may have begun meanwhile
+    return { list: latest, titlesPending: pages.request(index(), linksIn(latest)) }
+  }
+
+  app.get('/api/popular', async (c) => {
+    const { list: links, titlesPending } = await withTitles(popularLinks, (list) => list)
     return c.json<PopularResponse>({
       windowDays: POPULAR_WINDOW_DAYS,
       links: links.map(({ url, pageTitle, pageDescription, savers }) => ({ url, pageTitle, pageDescription, savers })),
@@ -148,17 +155,19 @@ export function createApp({ getDb, pages, auth, onViewersChanged = () => {}, all
     return c.body(null, 204)
   })
 
-  const feedResponse = (db: Db, { links, cursor }: FeedPage, reading: FeedResponse['reading']): FeedResponse => ({
-    links: links.map(({ url, pageTitle, activity }) => ({ url, pageTitle, activity })),
-    cursor,
-    titlesPending: pages.request(db, links),
-    reading,
-  })
+  async function feedResponse(read: (db: Db) => FeedPage, reading: (db: Db) => FeedResponse['reading']): Promise<FeedResponse> {
+    const { list, titlesPending } = await withTitles(read, ({ links }) => links)
+    return {
+      links: list.links.map(({ url, pageTitle, activity }) => ({ url, pageTitle, activity })),
+      cursor: list.cursor,
+      titlesPending,
+      reading: reading(index()),
+    }
+  }
 
-  app.get('/api/feed', (c) => {
+  app.get('/api/feed', async (c) => {
     const did = requireDid(c)
-    const db = index()
-    return c.json<FeedResponse>(feedResponse(db, friendsFeed(db, did, c.req.query('cursor')), readingProgress(db, did)))
+    return c.json<FeedResponse>(await feedResponse((db) => friendsFeed(db, did, c.req.query('cursor')), (db) => readingProgress(db, did)))
   })
 
   app.get('/api/domains/:domain', (c) => {
@@ -175,43 +184,42 @@ export function createApp({ getDb, pages, auth, onViewersChanged = () => {}, all
     return c.json<DomainResponse>({ domain, lists, open, reading: did ? readingProgress(db, did) : null })
   })
 
-  app.get('/api/domains/:domain/links', (c) => {
+  app.get('/api/domains/:domain/links', async (c) => {
     const domain = readDomain(c.req.param('domain'))
     const list = c.req.query('list') ?? 'everyone'
     const cursor = c.req.query('cursor')
     if (list === 'friends') {
       const did = requireDid(c)
-      const db = index()
-      return c.json<FeedResponse>(feedResponse(db, listLinks(db, { domain, followedBy: did, shares: true }, cursor), readingProgress(db, did)))
+      const read = (db: Db) => listLinks(db, { domain, followedBy: did, shares: true }, cursor)
+      return c.json<FeedResponse>(await feedResponse(read, (db) => readingProgress(db, did)))
     }
     if (list !== 'everyone') throw new ApiError(400, 'invalid_request', 'list must be everyone or friends')
-    const db = index()
-    return c.json<FeedResponse>(feedResponse(db, listLinks(db, { domain, shares: false }, cursor), null))
+    return c.json<FeedResponse>(await feedResponse((db) => listLinks(db, { domain, shares: false }, cursor), () => null))
   })
 
-  app.get('/api/accounts/:account', (c) => {
+  app.get('/api/accounts/:account', async (c) => {
     const viewer = currentDid(c)
     const db = index()
     const account = findAccount(db, c.req.param('account'))
     if (!account) throw new ApiError(404, 'not_found', 'Airloom has nothing from that account')
     const includesShares = viewer !== null && follows(db, viewer, account.did)
-    const page = listLinks(db, { by: account.did, shares: includesShares }, c.req.query('cursor'))
+    const read = (latest: Db) => listLinks(latest, { by: account.did, shares: includesShares }, c.req.query('cursor'))
     return c.json<AccountResponse>({
       account: { did: account.did, handle: account.handle },
       includesShares,
-      ...feedResponse(db, page, includesShares ? readingProgress(db, viewer) : null),
+      ...(await feedResponse(read, (latest) => (includesShares ? readingProgress(latest, viewer) : null))),
     })
   })
 
-  app.get('/api/saves', (c) => {
+  app.get('/api/saves', async (c) => {
     const did = requireDid(c)
     const only = c.req.query('domain')
-    const db = index()
-    const { saves, cursor, untitled } = listSaves(db, did, {
-      cursor: c.req.query('cursor'),
-      domain: only === undefined ? undefined : readDomain(only),
-    })
-    return c.json<SavesResponse>({ saves, cursor, titlesPending: pages.request(db, untitled) })
+    const domain = only === undefined ? undefined : readDomain(only)
+    const { list, titlesPending } = await withTitles(
+      (db) => listSaves(db, did, { cursor: c.req.query('cursor'), domain }),
+      ({ untitled }) => untitled,
+    )
+    return c.json<SavesResponse>({ saves: list.saves, cursor: list.cursor, titlesPending })
   })
 
   app.post('/api/saves', async (c) => {
