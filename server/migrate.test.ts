@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import Database from 'better-sqlite3'
 import { AUTH_LAYOUT, openAuthDb } from './auth-db.ts'
-import { rebuildReason } from './backfill.ts'
+import { hasDueFailures, rebuildReason } from './backfill.ts'
 import { SAVES_STREAM, saveCursor } from './cursor.ts'
 import { INDEX_LAYOUT, openIndex } from './db.ts'
 import { latestVersion, type Layout, versionOf } from './migrate.ts'
@@ -119,5 +119,15 @@ test('a failed auth.db upgrade can be tried again', () => {
   for (let i = 0; i < 2; i++) assert.throws(() => openAuthDb(path, withStep(AUTH_LAYOUT, 'DELETE FROM oauth_session; nonsense')))
   const db = openAuthDb(path)
   assert.equal(count(db, 'oauth_session'), 1)
+  db.close()
+})
+
+test('failures from before they were timed are kept, and due at once', () => {
+  const old = openIndex(path, { ...INDEX_LAYOUT, steps: INDEX_LAYOUT.steps.slice(0, 1) })
+  old.prepare('INSERT INTO backfill_failure VALUES (?, ?, ?, ?)').run(DID, BOOKMARK, 'down', '2026-01-01T00:00:00.000Z')
+  old.close()
+  const db = openIndex(path)
+  assert.deepEqual(db.prepare('SELECT did, attempts, retry_at FROM backfill_failure').all(), [{ did: DID, attempts: 1, retry_at: '' }])
+  assert.equal(hasDueFailures(db), true)
   db.close()
 })

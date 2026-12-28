@@ -120,7 +120,13 @@ SELECT share.*, min(share.created_at, share.indexed_at) AS shared_at, account.ha
 FROM share JOIN account ON account.did = share.did AND account.status = 'active';
 `
 
-export const INDEX_LAYOUT: Layout = { first: 2, steps: [VERSION_2] }
+// Failures from before this are due at once.
+const VERSION_3 = `
+ALTER TABLE backfill_failure ADD COLUMN attempts INTEGER NOT NULL DEFAULT 1; -- failures in a row
+ALTER TABLE backfill_failure ADD COLUMN retry_at TEXT NOT NULL DEFAULT '';
+`
+
+export const INDEX_LAYOUT: Layout = { first: 2, steps: [VERSION_2, VERSION_3] }
 
 /** True for an index from before the first step, which can only be rebuilt. */
 export function isTooOld(db: Db, layout = INDEX_LAYOUT): boolean {

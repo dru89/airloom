@@ -75,6 +75,17 @@ function resolveTo(...addresses: string[]) {
     callback(null, addresses.map((address) => ({ address, family: 4 })))
 }
 
+test('closing ends requests that are waiting', async (t) => {
+  const origin = await serve(t, () => {})
+  const fetch = createGuardedFetch({ isAllowed: () => true })
+  const waiting = assert.rejects(fetch(origin))
+  const startedAt = Date.now()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  await fetch.close()
+  await waiting
+  assert.ok(Date.now() - startedAt < 1_000)
+})
+
 async function serve(t: TestContext, listener: RequestListener): Promise<string> {
   const server = createServer(listener)
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))

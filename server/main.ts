@@ -8,6 +8,7 @@ import { Circle, readCircle, restartCircle } from './circle.ts'
 import { AUTH_DB, HOST, INDEX_DB, ORIGIN, PORT, WRITE_ALLOWLIST } from './config.ts'
 import { loadCursor, SAVES_STREAM } from './cursor.ts'
 import { type Db, openIndex } from './db.ts'
+import { guardedFetch } from './guarded-fetch.ts'
 import { lockFile } from './lock.ts'
 import { PageFetcher } from './pages.ts'
 import { followSaves } from './stream.ts'
@@ -99,6 +100,7 @@ try {
     lockFile(AUTH_DB)
     await run()
   }
+  await guardedFetch.close()
 } catch (err) {
   console.error(err)
   process.exitCode = 1

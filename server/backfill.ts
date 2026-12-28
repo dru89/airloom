@@ -2,7 +2,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { parseRawRecord } from '@bsky/jetstream'
 import { ensureAccount, getAccount, setAccountStatus, setIdentity } from './accounts.ts'
 import {
-  BACKFILL_CONCURRENCY, CURSOR_MAX_AGE_HOURS, DEFAULT_MAX_WAIT_MS, INDEX_DB, REBUILD_MAX_WAIT_MS, RELAY_URL, RETRY_DELAYS_MS,
+  BACKFILL_CONCURRENCY, CURSOR_MAX_AGE_HOURS, DEFAULT_MAX_WAIT_MS, FAILURE_RETRY_HOURS, FAILURE_RETRY_MAX_HOURS, INDEX_DB,
+  REBUILD_MAX_WAIT_MS, RELAY_REST_MS, RELAY_URL, RETRY_DELAYS_MS,
 } from './config.ts'
 import { currentSeq, loadCursor, SAVES_STREAM, saveCursor } from './cursor.ts'
 import { type Db, deleteIndex, isTooOld, now, openIndex } from './db.ts'
@@ -45,7 +46,7 @@ export async function rebuild(): Promise<Db> {
   let done = 0
   const skipped: SkipReason[] = []
   await forEachLimited([...repos], BACKFILL_CONCURRENCY, async ([did, collections]) => {
-    skipped.push(...(await syncRepo(db, did, collections, REBUILD_MAX_WAIT_MS)))
+    skipped.push(...(await syncRepo(db, did, collections, { maxWaitMs: REBUILD_MAX_WAIT_MS })))
     if (++done % 200 === 0) console.log(`  ${done} of ${repos.size}`)
   })
 
@@ -60,18 +61,28 @@ export async function rebuild(): Promise<Db> {
   return db
 }
 
-export async function retryFailures(db: Db): Promise<void> {
-  const failures = db
-    .prepare<[], { did: string; collection: string }>('SELECT did, collection FROM backfill_failure')
-    .all()
-    .filter((row): row is { did: string; collection: SaveCollection } => (SAVE_COLLECTIONS as readonly string[]).includes(row.collection))
-  if (failures.length === 0) return
-  const byDid = Map.groupBy(failures, (failure) => failure.did)
-  console.log(`Retrying ${byDid.size} repos that failed before`)
-  await forEachLimited([...byDid], BACKFILL_CONCURRENCY, async ([did, rows]) => {
-    await syncRepo(db, did, rows.map((row) => row.collection))
+/** The save collections of each repo that is due another try. */
+function dueFailures(db: Db): Map<string, SaveCollection[]> {
+  const rows = db
+    .prepare<object, { did: string; collection: SaveCollection }>(
+      `SELECT did, collection FROM backfill_failure WHERE collection IN (SELECT value FROM json_each(@saves))
+       AND did IN (SELECT did FROM backfill_failure WHERE collection IN (SELECT value FROM json_each(@saves)) AND retry_at <= @now)`,
+    )
+    .all({ saves: JSON.stringify(SAVE_COLLECTIONS), now: now() })
+  return new Map([...Map.groupBy(rows, ({ did }) => did)].map(([did, theirs]) => [did, theirs.map(({ collection }) => collection)]))
+}
+
+export const hasDueFailures = (db: Db) => dueFailures(db).size > 0
+
+/** Reads repos that are due another try. Don't run it beside the stream: an old listing could overwrite a newer event. */
+export async function retryFailures(db: Db, signal?: AbortSignal): Promise<void> {
+  const due = dueFailures(db)
+  if (due.size === 0) return
+  console.log(`Retrying ${due.size} repos that failed before`)
+  await forEachLimited([...due], BACKFILL_CONCURRENCY, async ([did, collections]) => {
+    if (!signal?.aborted) await syncRepo(db, did, collections, { signal })
   })
-  reportFailures(db)
+  if (!signal?.aborted) reportFailures(db)
 }
 
 export function reportFailures(db: Db): void {
@@ -100,19 +111,20 @@ export async function refreshIdentity(db: Db, did: string): Promise<void> {
 /**
  * Makes the index match a repo for the given collections, including records that are gone.
  * Never throws for a repo that can't be read: it records the failure instead.
- * Returns why any records were skipped.
+ * Returns why any records were skipped. Stopped by `signal`, it leaves everything as it was.
  */
 export async function syncRepo(
   db: Db,
   did: string,
   collections: readonly SaveCollection[],
-  maxWaitMs = DEFAULT_MAX_WAIT_MS,
+  options: Pick<RetryOptions, 'maxWaitMs' | 'signal'> = {},
 ): Promise<SkipReason[]> {
   const skipped: SkipReason[] = []
   ensureAccount(db, did)
   try {
-    setIdentity(db, did, await withRetries(() => resolveIdentity(did), { maxWaitMs }))
+    setIdentity(db, did, await withRetries(() => resolveIdentity(did), options))
   } catch (err) {
+    if (options.signal?.aborted) return skipped
     if (isDeletedIdentity(err)) setAccountStatus(db, did, 'deleted')
     else for (const collection of collections) recordFailure(db, did, collection, err)
     return skipped
@@ -122,7 +134,7 @@ export async function syncRepo(
   for (const collection of collections) {
     try {
       const before = listRecordUris(db, did, collection)
-      const records = await listRecords(pdsUrl, did, collection, { maxWaitMs })
+      const records = await listRecords(pdsUrl, did, collection, options)
       db.transaction(() => {
         for (const uri of before) {
           const rkey = uri.slice(uri.lastIndexOf('/') + 1)
@@ -135,6 +147,7 @@ export async function syncRepo(
         clearFailure(db, did, collection)
       })()
     } catch (err) {
+      if (options.signal?.aborted) return skipped
       const inactive = await inactiveStatus(pdsUrl, did)
       if (inactive) {
         // Nothing to read, and nothing wrong. The stream says when the account comes back.
@@ -209,22 +222,63 @@ export async function listRecords(
   throw new Error(`More than ${MAX_PAGES} pages of ${collection}`)
 }
 
-/** The account's status if its PDS says it is not active, otherwise null. */
+/** What a relay can say about an account, rather than about its own trouble keeping up with it. */
+const INACTIVE = ['deactivated', 'deleted', 'suspended', 'takendown']
+
+/**
+ * The account's status if it is not active, otherwise null. Asks the relay when its PDS can't say,
+ * since a PDS answers the same for a deleted repo and one it never had.
+ */
 export async function inactiveStatus(pdsUrl: string, did: string): Promise<string | null> {
+  const own = await repoStatus(pdsUrl, did)
+  if (own) return own.active ? null : (own.status ?? 'inactive')
+  const relay = await askRelay(did)
+  return relay && !relay.active && relay.status && INACTIVE.includes(relay.status) ? relay.status : null
+}
+
+interface RepoStatus {
+  active: boolean
+  status?: string
+}
+
+let relayTurn: Promise<unknown> = Promise.resolve()
+let relayRestsUntil = 0
+
+/** Asks the relay one question at a time, so that a batch of failures doesn't look like an attack. */
+function askRelay(did: string): Promise<RepoStatus | null> {
+  const answer = relayTurn.then(() =>
+    Date.now() < relayRestsUntil
+      ? null
+      : repoStatus(RELAY_URL, did, () => {
+          relayRestsUntil = Date.now() + RELAY_REST_MS
+        }),
+  )
+  relayTurn = answer
+  return answer
+}
+
+/** Null if the service can't say. `onSilence` is called if it didn't answer at all. */
+async function repoStatus(service: string, did: string, onSilence?: () => void): Promise<RepoStatus | null> {
   try {
-    const body = (await fetchJson(xrpcUrl(pdsUrl, 'com.atproto.sync.getRepoStatus', { did }))) as any
-    if (body?.active !== false) return null
-    return typeof body.status === 'string' ? body.status : 'inactive'
-  } catch {
+    const { active, status } = (await fetchJson(xrpcUrl(service, 'com.atproto.sync.getRepoStatus', { did }))) as any
+    if (typeof active !== 'boolean') return null
+    return typeof status === 'string' ? { active, status } : { active }
+  } catch (err) {
+    if (!(err instanceof HttpError)) onSilence?.()
     return null
   }
 }
 
+/** Stores a failure and when to try again, later each time it fails in a row. */
 export function recordFailure(db: Db, did: string, collection: string, err: unknown): void {
-  db.prepare(
-    `INSERT INTO backfill_failure (did, collection, error, failed_at) VALUES (?, ?, ?, ?)
-     ON CONFLICT (did, collection) DO UPDATE SET error = excluded.error, failed_at = excluded.failed_at`,
-  ).run(did, collection, errorMessage(err), now())
+  const before = db
+    .prepare<[string, string], number>('SELECT attempts FROM backfill_failure WHERE did = ? AND collection = ?')
+    .pluck()
+    .get(did, collection) ?? 0
+  const hours = Math.min(FAILURE_RETRY_HOURS * 2 ** before, FAILURE_RETRY_MAX_HOURS)
+  const retryAt = new Date(Date.now() + hours * 3_600_000).toISOString()
+  db.prepare('INSERT OR REPLACE INTO backfill_failure (did, collection, error, failed_at, attempts, retry_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(did, collection, errorMessage(err), now(), before + 1, retryAt)
 }
 
 export function clearFailure(db: Db, did: string, collection: string): void {

@@ -3,8 +3,8 @@ import annotation from '../shared/lexicons/com/kipclip/annotation.ts'
 import bookmark from '../shared/lexicons/community/lexicon/bookmarks/bookmark.ts'
 import card from '../shared/lexicons/network/cosmik/card.ts'
 import { getAccount, setAccountStatus } from './accounts.ts'
-import { refreshIdentity, syncRepo } from './backfill.ts'
-import { JETSTREAM_URL } from './config.ts'
+import { hasDueFailures, refreshIdentity, retryFailures, syncRepo } from './backfill.ts'
+import { FAILURE_CHECK_MS, JETSTREAM_URL } from './config.ts'
 import { loadCursor, SAVES_STREAM, saveCursor } from './cursor.ts'
 import { type Db } from './db.ts'
 import { deleteRecord, putRecord, type RecordRef, SAVE_COLLECTIONS, type SaveCollection } from './records.ts'
@@ -57,8 +57,18 @@ function toRef({ did, collection, rkey }: Pick<DelEvent, 'did' | 'collection' | 
   return { did, collection: collection as SaveCollection, rkey }
 }
 
-export function followSaves(db: Db, signal: AbortSignal) {
-  return followStream(db, SAVES_STREAM, createIndexer(db), signal)
+/** Follows saves, and reads repos that failed before when they are due. */
+export async function followSaves(db: Db, signal: AbortSignal, checkMs = FAILURE_CHECK_MS) {
+  while (true) {
+    const due = new AbortController()
+    const checking = setInterval(() => hasDueFailures(db) && due.abort(), checkMs)
+    const outcome = await followStream(db, SAVES_STREAM, createIndexer(db), AbortSignal.any([signal, due.signal]))
+      .finally(() => clearInterval(checking))
+    if (outcome !== 'stopped' || signal.aborted) return outcome
+    // The stream then resumes from before this began, so an old listing never overwrites a newer event.
+    await retryFailures(db, signal)
+    if (signal.aborted) return 'stopped'
+  }
 }
 
 /**

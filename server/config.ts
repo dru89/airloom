@@ -14,10 +14,17 @@ export const RETRY_DELAYS_MS = [1_000, 4_000]
 /**
  * The longest to wait when a rate-limited host says how long. A rebuild can sit out the PDS
  * software's 5-minute window. Otherwise waiting would hold up the stream, so the failure is
- * stored and retried on the next start.
+ * stored and retried later.
  */
 export const REBUILD_MAX_WAIT_MS = 300_000
 export const DEFAULT_MAX_WAIT_MS = 10_000
+/** How long to leave a repo that couldn't be read. Doubles after each failure in a row, up to the maximum. */
+export const FAILURE_RETRY_HOURS = 1
+export const FAILURE_RETRY_MAX_HOURS = 7 * 24
+/** How often to look for failures that are due. */
+export const FAILURE_CHECK_MS = 60_000
+/** How long to leave the relay alone after it doesn't answer. */
+export const RELAY_REST_MS = 60_000
 
 /** Only this machine can reach the server. */
 export const HOST = '127.0.0.1'
