@@ -15,7 +15,7 @@ import { refreshIdentity } from './backfill.ts'
 import { HOST, ORIGIN, POPULAR_WINDOW_DAYS, PORT, SESSION_DAYS, TITLE_WAIT_MS, WRITE_ALLOWLIST } from './config.ts'
 import type { Db } from './db.ts'
 import { parseDomain } from './domain.ts'
-import { countLinks, type FeedPage, follows, friendsFeed, listLinks, readingProgress } from './feed.ts'
+import { countLinks, type FeedPage, foldedLinks, follows, friendsFeed, listLinks, readingProgress } from './feed.ts'
 import type { PageFetcher } from './pages.ts'
 import { popularLinks } from './popular.ts'
 import { openRepo, WriteNotAllowedError } from './repo.ts'
@@ -158,7 +158,7 @@ export function createApp({ getDb, pages, auth, onViewersChanged = () => {}, all
   async function feedResponse(read: (db: Db) => FeedPage, reading: (db: Db) => FeedResponse['reading']): Promise<FeedResponse> {
     const { list, titlesPending } = await withTitles(read, ({ links }) => links)
     return {
-      links: list.links.map(({ url, pageTitle, activity }) => ({ url, pageTitle, activity })),
+      links: list.links.map(({ url, pageTitle, activity, more }) => ({ url, pageTitle, activity, more })),
       cursor: list.cursor,
       titlesPending,
       reading: reading(index()),
@@ -168,6 +168,13 @@ export function createApp({ getDb, pages, auth, onViewersChanged = () => {}, all
   app.get('/api/feed', async (c) => {
     const did = requireDid(c)
     return c.json<FeedResponse>(await feedResponse((db) => friendsFeed(db, did, c.req.query('cursor')), (db) => readingProgress(db, did)))
+  })
+
+  app.get('/api/feed/more', async (c) => {
+    const viewer = requireDid(c)
+    const [did, after] = [c.req.query('account'), c.req.query('after')]
+    if (!did || !after) throw new ApiError(400, 'invalid_request', 'account and after are required')
+    return c.json<FeedResponse>(await feedResponse((db) => foldedLinks(db, viewer, { did, after }, c.req.query('cursor')), () => null))
   })
 
   app.get('/api/domains/:domain', (c) => {

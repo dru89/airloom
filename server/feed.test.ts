@@ -4,7 +4,7 @@ import { ensureAccount, setAccountStatus } from './accounts.ts'
 import { FOLLOW } from './circle.ts'
 import { type Db, openIndex } from './db.ts'
 import { parseDomain } from './domain.ts'
-import { countLinks, friendsFeed, listLinks, readingProgress } from './feed.ts'
+import { countLinks, foldedLinks, friendsFeed, listLinks, readingProgress } from './feed.ts'
 import { ANNOTATION, BOOKMARK, CARD, putRecord } from './records.ts'
 import { deletePost, parsePost, POST, pruneShares, putPost } from './shares.ts'
 
@@ -122,8 +122,9 @@ test('pages through links that share a time without repeats', () => {
   const db = setUp()
   const createdAt = ago(1)
   for (let i = 0; i < 55; i++) putPost(db, BOB, `p${i}`, { createdAt, facets: [facet(`https://example.com/${i}`)] })
-  const first = friendsFeed(db, VIEWER)
-  const second = friendsFeed(db, VIEWER, first.cursor!)
+  const everything = { followedBy: VIEWER, shares: true }
+  const first = listLinks(db, everything)
+  const second = listLinks(db, everything, first.cursor!)
   assert.deepEqual([first.links.length, second.links.length, second.cursor], [50, 5, null])
   assert.equal(new Set([...first.links, ...second.links].map((link) => link.url)).size, 55)
 })
@@ -168,4 +169,64 @@ test('reports how many followed accounts have been read', () => {
   assert.deepEqual(readingProgress(db, VIEWER), { done: 1, total: 2 })
   read.run(CAROL, POST)
   assert.equal(readingProgress(db, VIEWER), null)
+})
+
+/** A time on a past UTC day, so that a test can't straddle midnight. Later minutes are newer. */
+const onDay = (daysAgo: number, minute: number) => `${ago(daysAgo * 24).slice(0, 10)}T12:${String(minute).padStart(2, '0')}:00.000Z`
+const saveAt = (db: Db, did: string, url: string, createdAt: string) =>
+  putRecord(db, { did, collection: BOOKMARK, rkey: url }, { subject: `https://example.com/${url}`, createdAt })
+const names = (page: ReturnType<typeof friendsFeed>) => page.links.map(({ url }) => url.split('/').at(-1))
+
+test('folds all but an account’s newest three links each day', () => {
+  const db = setUp()
+  for (let i = 1; i <= 5; i++) saveAt(db, BOB, `b${i}`, onDay(2, i * 2))
+  for (let i = 1; i <= 3; i++) saveAt(db, CAROL, `c${i}`, onDay(2, i * 2 + 1))
+  saveAt(db, BOB, 'older', onDay(3, 1))
+  const feed = friendsFeed(db, VIEWER)
+  assert.deepEqual(names(feed), ['b5', 'b4', 'c3', 'b3', 'c2', 'c1', 'older'])
+  const folds = feed.links.filter(({ more }) => more)
+  assert.deepEqual(folds.map(({ url, more }) => [url.at(-1), more!.did, more!.count]), [['3', BOB, 2]])
+  assert.deepEqual(names(foldedLinks(db, VIEWER, folds[0]!.more!)), ['b2', 'b1'])
+  assert.deepEqual(foldedLinks(db, CAROL, folds[0]!.more!).links, [], 'only for a viewer who follows the account')
+})
+
+test('never folds a link from two followed accounts, or counts it toward the three', () => {
+  const db = setUp()
+  for (let i = 1; i <= 5; i++) saveAt(db, BOB, `b${i}`, onDay(2, i))
+  for (const both of ['b1', 'b5']) saveAt(db, CAROL, both, onDay(2, 0))
+  const feed = friendsFeed(db, VIEWER)
+  assert.deepEqual(names(feed), ['b5', 'b4', 'b3', 'b2', 'b1'])
+  assert.ok(feed.links.every(({ more }) => more === null))
+})
+
+test('pages and folds hold every link once, even when new ones arrive between pages', () => {
+  const db = setUp()
+  const expected = new Set<string>()
+  const add = (did: string, url: string, time: string) => { saveAt(db, did, url, time); expected.add(url) }
+  for (let day = 2; day < 22; day++) for (let i = 0; i < 5; i++) add(i % 2 ? BOB : CAROL, `${day}-${i}`, onDay(day, i))
+  for (let i = 0; i < 59; i++) add(BOB, `busy${i}`, onDay(1, i)) // one fold longer than a page
+  // Saves carry the time they were made, so one that arrives now is newer than the first page.
+  const seen = new Map<string, number>()
+  const count = (urls: (string | undefined)[]) => urls.forEach((url) => seen.set(url!, (seen.get(url!) ?? 0) + 1))
+  let cursor: string | undefined
+  do {
+    const page = friendsFeed(db, VIEWER, cursor)
+    count(names(page))
+    for (const { more } of page.links) {
+      let inFold = more?.after ?? null
+      while (inFold) {
+        const folded = foldedLinks(db, VIEWER, more!, inFold)
+        count(names(folded))
+        inFold = folded.cursor
+      }
+    }
+    if (!cursor) {
+      const later = new Date(Date.now() + 60_000).toISOString()
+      saveAt(db, CAROL, '20-1', later)
+      db.prepare('UPDATE save SET indexed_at = ? WHERE created_at = ?').run(later, later)
+    }
+    cursor = page.cursor ?? undefined
+  } while (cursor)
+  assert.deepEqual(seen, new Map([...seen.keys()].map((url) => [url, 1])), 'none twice')
+  assert.deepEqual(new Set(seen.keys()), expected)
 })
