@@ -98,6 +98,18 @@ test('the API never shows a saver’s title, and reports pages still being fetch
   assert.equal(fetches, 1, 'a page is fetched once')
 })
 
+test('a title that arrives quickly is in the first answer', async () => {
+  const db = openIndex(':memory:')
+  for (const did of ['did:plc:a', 'did:plc:b']) putRecord(db, { did, collection: BOOKMARK, rkey: 'x' }, { subject: 'https://example.com/quick', createdAt: new Date().toISOString() })
+  const pages = new PageFetcher(async (url) => {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    return { url, status: 200, headers: new Headers({ 'content-type': 'text/html' }), body: '', bytes: Buffer.from('<title>Quick</title>') }
+  })
+  const response = await createApp({ getDb: () => db, pages, auth: createAuth(openAuthDb(':memory:')) }).request(`${ORIGIN}/api/popular`)
+  const { links, titlesPending } = await response.json()
+  assert.deepEqual([links[0].pageTitle, titlesPending], ['Quick', false])
+})
+
 test('the API says so while the index is being rebuilt', async () => {
   const response = await createApp({ getDb: () => null, pages: new PageFetcher(), auth: createAuth(openAuthDb(':memory:')) }).request(`${ORIGIN}/api/popular`)
   assert.equal(response.status, 503)
