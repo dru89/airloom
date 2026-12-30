@@ -1,0 +1,42 @@
+app = "strandline"
+primary_region = "iad" # near the Jetstream instance in config.ts
+kill_signal = "SIGTERM"
+kill_timeout = "30s"
+
+# Secrets: OAUTH_PRIVATE_KEY and WRITE_ALLOWLIST. See the README.
+[env]
+PUBLIC_URL = "https://strandline.link"
+LISTEN_HOST = "0.0.0.0"
+CLIENT_IP_HEADER = "Fly-Client-IP"
+INDEX_DB = "/data/index.db"
+AUTH_DB = "/data/auth.db"
+
+[mounts]
+source = "data"
+destination = "/data"
+initial_size = "3gb"
+snapshot_retention = 14 # days
+
+# A full rebuild peaked at 506 MB, so 512 MB is too little.
+[[vm]]
+size = "shared-cpu-1x"
+memory = "1gb"
+
+# Never stopped when idle, since it has streams to follow. Never more than one, since only one
+# process may open the databases.
+[http_service]
+internal_port = 3000
+force_https = true
+auto_stop_machines = "off"
+auto_start_machines = false
+min_machines_running = 1
+
+# Whether pages can be served. Fly sends no visitors to a machine that fails this, so it leaves out
+# /api/health, which also fails when the pages work but are out of date. The uptime check asks that.
+[[http_service.checks]]
+method = "GET"
+path = "/"
+interval = "30s"
+timeout = "5s"
+grace_period = "15s"
+headers = { Host = "strandline.link" }

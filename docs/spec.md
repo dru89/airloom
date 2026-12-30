@@ -314,6 +314,15 @@ Stop after each one and show how to verify it.
 3. **Sign in and save.** Sign in, save, edit a title, delete. Done when a test account's save appears in kipclip with its title, and a write to an account off the allowlist is refused. Needs a test account first.
 4. **Friends feed.** Follows, shares and the page. Done when a post with two links yields two entries, and an unfollow removes that account's links.
 
+## Hosting
+
+One Fly.io machine with 1 GB of memory and a 3 GB volume, always on, in the region nearest the Jetstream instance. `fly.toml` and the `Dockerfile` describe it.
+
+- **Never two machines.** Only one process may open the databases, so each deploy stops the server for a moment, and there is no spare.
+- Fly checks that pages can be served, and stops sending visitors when they can't. It doesn't use `/api/health`, since old pages are better than none when the stream has stopped. An uptime check outside Fly asks that.
+- Every push to `main` deploys once the checks pass.
+- Fly takes a snapshot of the volume each day and keeps 14. Losing `auth.db` signs everyone out, and `index.db` rebuilds itself.
+
 ## Later
 
 Ideas to come back to, undecided:

@@ -2,7 +2,7 @@
 
 Social link saving on [atproto](https://atproto.com). Save links to your own repo, see links from people you follow on Bluesky, and see what's popular across the network.
 
-A strandline is the shifting band of things left along a shore at high water. The app's domain is `strandline.link`, though nothing runs there yet.
+A strandline is the shifting band of things left along a shore at high water. The app's domain is `strandline.link`.
 
 **Status: all four v1 milestones are built.** Strandline collects saves from the network, shows the week's popular links, lets you sign in to save, edit and delete your own, and shows links saved or shared by the accounts you follow. Selecting a domain or an account shows the links from it. The design is in [docs/spec.md](docs/spec.md) and the terms are in [GLOSSARY.md](GLOSSARY.md).
 
@@ -56,3 +56,25 @@ On your own machine you need none of these.
 | `ANYONE_CAN_SAVE` | `true` lets every account save, not only those in `WRITE_ALLOWLIST` |
 
 `GET /api/health` answers 503 when Strandline has stopped receiving saves.
+
+## Deploying
+
+Strandline runs on [Fly.io](https://fly.io), as `fly.toml` describes. Pushing to `main` deploys it once the checks pass. To set it up from nothing, with [flyctl](https://fly.io/docs/flyctl/install/) installed:
+
+    fly auth login
+    fly apps create strandline
+    fly secrets set OAUTH_PRIVATE_KEY="$(npm run --silent oauth-key)" WRITE_ALLOWLIST=<DID>
+    fly deploy --ha=false
+    fly certs add strandline.link
+    fly certs add www.strandline.link
+
+`--ha=false` keeps it to one machine. The last two print the DNS records to add. Then let GitHub deploy:
+
+    fly tokens create deploy --expiry 8760h | gh secret set FLY_API_TOKEN
+
+| Command | What it does |
+|---|---|
+| `fly logs` | Shows what the server prints |
+| `fly ssh console -C "node server/cli.ts stats"` | Runs a CLI command there |
+| `fly volumes snapshots list <volume>` | Lists the daily snapshots. `fly volumes list` gives the volume |
+| `fly volumes create data --snapshot-id <id> --region iad --size 3` | Makes a new volume from one |
