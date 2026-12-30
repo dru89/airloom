@@ -70,6 +70,9 @@ test('can be paused, let someone in early, and keep someone out', (t) => {
   members.letIn('did:plc:a')
   assert.deepEqual(ask('a'), IN)
   assert.equal(members.remove('did:plc:nobody'), false)
+  assert.equal(members.forget('did:plc:a'), true)
+  assert.equal(members.find('did:plc:a'), undefined)
+  assert.equal(members.forget('did:plc:a'), false)
 })
 
 test('reports once a day, and only when there is something to say', (t) => {

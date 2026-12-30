@@ -104,6 +104,14 @@ export class Members {
     })()
   }
 
+  /** Deletes what is kept about an account, for someone who asks. It can join again as if it were new. */
+  forget(did: string): boolean {
+    return this.#db.transaction(() => {
+      this.#db.prepare('DELETE FROM browser_session WHERE did = ?').run(did)
+      return this.#db.prepare('DELETE FROM member WHERE did = ?').run(did).changes > 0
+    })()
+  }
+
   isPaused(): boolean {
     return this.#db.prepare('SELECT paused FROM admission').pluck().get() === 1
   }

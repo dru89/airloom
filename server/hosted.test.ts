@@ -58,6 +58,7 @@ const app = createApp({ getDb: () => served, pages: new PageFetcher(), auth, loo
 test('publishes who it is, and only the public half of its key', async () => {
   const metadata = await (await app.request(`${ORIGIN}/oauth-client-metadata.json`)).json()
   assert.equal(metadata.client_id, `${ORIGIN}/oauth-client-metadata.json`)
+  assert.equal((await app.request(metadata.policy_uri)).status, 200)
   assert.deepEqual(metadata.redirect_uris, [`${ORIGIN}/api/oauth/callback`])
   assert.equal(metadata.token_endpoint_auth_method, 'private_key_jwt')
 

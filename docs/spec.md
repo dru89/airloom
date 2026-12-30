@@ -271,6 +271,10 @@ Each new account means reading everyone it follows, so accounts are let in at a 
 - Whoever runs the server can list members, let one in early, remove one, or pause new ones. The list shows when people joined, never when they visit or what they do.
 - With `NOTIFY_URL` set, one message a day gives the numbers and no names, on days when someone joined or is waiting.
 
+### Privacy page
+
+`/privacy` says what Strandline keeps, who else sees it, how to be hidden and how to get in touch. Every page and the sign-in form link to it, and so does the OAuth client metadata. Check it whenever a change stores or sends something new.
+
 ### Hiding
 
 Two accounts are enough to put a link on Popular, and people may not want their public saves gathered here. Whoever runs the server can hide an account, a domain or a link with `npm run hide`.

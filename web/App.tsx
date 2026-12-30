@@ -6,6 +6,7 @@ import { DomainPage } from './DomainPage.tsx'
 import { FriendsPage } from './FriendsPage.tsx'
 import { Header } from './Header.tsx'
 import { PopularPage } from './PopularPage.tsx'
+import { PrivacyPage } from './PrivacyPage.tsx'
 import { SavesPage } from './SavesPage.tsx'
 import { SignInDialog, signInProblem, SignInPage, type SignInReason, unfinished } from './SignIn.tsx'
 
@@ -50,6 +51,7 @@ export function App() {
       <Header pages={isSignedIn ? PAGES : []} me={me} onSignOut={signOut} onSignIn={needsAccount ? null : () => setAsking({})} />
       {problem && <p role="alert">{problem}</p>}
       <Page me={me} onSignIn={setAsking} />
+      <footer><a href="/privacy">Privacy and contact</a></footer>
       {asking && !needsAccount && me && !me.account && <SignInDialog reason={asking} onClose={() => setAsking(null)} />}
     </>
   )
@@ -58,6 +60,7 @@ export function App() {
 function Page({ me, onSignIn }: { me: Me | null; onSignIn: (reason: SignInReason) => void }) {
   const [, kind, name] = location.pathname.split('/')
   if (!kind) return <PopularPage me={me} onSignIn={onSignIn} />
+  if (kind === 'privacy') return <PrivacyPage />
   if (kind === 'account' && name) return <AccountPage name={name} me={me} onSignIn={onSignIn} />
   if (kind === 'domain' && name) return <DomainPage domain={name} me={me} onSignIn={onSignIn} />
   if (kind === 'friends') {

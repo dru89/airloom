@@ -178,6 +178,12 @@ blockquote .name { font-size: .875rem; }
 .search input::placeholder { color: var(--placeholder); opacity: 1; }
 .search .primary { height: 3rem; padding: 0 1.5rem; border-color: var(--ink); border-radius: 1.5rem; background: var(--ink); color: var(--surface); font-size: 1rem; }
 .search p { flex-basis: 100%; margin: 0 0 0 1.1rem; }
+.prose { max-width: 44rem; }
+.prose h2 { margin-top: 2rem; font-size: 1.25rem; font-weight: 800; letter-spacing: -.015em; }
+.prose :is(p, li) { margin-top: .6rem; line-height: 1.5; overflow-wrap: anywhere; }
+.prose ul { padding-left: 1.2rem; list-style: disc; }
+.prose .lead-in { max-width: none; margin-top: .75rem; }
+footer { max-width: 75rem; margin: 0 auto; padding: 0 2.5rem 2rem; color: var(--muted); font-size: .875rem; }
 .notice { margin-top: 1rem; padding: 1rem 1.25rem; border-radius: 1rem; background: var(--surface); overflow-wrap: anywhere; }
 .saves { margin-top: 1.75rem; }
 .saves > div { grid-column: 1; grid-row: 1; min-width: 0; }
@@ -351,6 +357,7 @@ dialog.sign-in:has(.handle li) { overflow: visible; } /* the list may hang below
   .menu { inset: 3.75rem 1rem auto auto; }
   dialog.sign-in { margin-top: 1rem; } /* so that the keyboard doesn't cover the suggestions */
   main { padding: 1.25rem 1rem 3rem; }
+  footer { padding: 0 1rem 1.5rem; }
   h1 { font-size: 1.75rem; }
   .columns { display: block; }
   .links > li { margin: 0 -.75rem; padding: .85rem .75rem; }

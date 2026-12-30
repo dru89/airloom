@@ -18,6 +18,7 @@ const HOSTED_METADATA: OAuthClientMetadataInput = {
   client_name: 'Strandline',
   client_uri: ORIGIN,
   logo_uri: `${ORIGIN as `https://${string}`}/icon-512.png`,
+  policy_uri: `${ORIGIN as `https://${string}`}/privacy`,
   redirect_uris: [REDIRECT_URI],
   scope: SCOPE,
   grant_types: ['authorization_code', 'refresh_token'],
