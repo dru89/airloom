@@ -211,9 +211,10 @@ function Editor({ editing: { save, count, allTags, opener, inYourSaves }, canWri
             <p id="remove-words" className="hint">This also deletes your {AND.format(words)}.</p>
             {/* Neither button is where "Remove save" was, so pressing that twice removes nothing. */}
             <div className="finish">
-              <strong id="remove-question">Remove save?</strong>
+              {/* Said here, as a longer word in the button would squeeze this onto two lines. */}
+              <strong id="remove-question">{busy ? 'Removing…' : 'Remove save?'}</strong>
               <button type="button" className="pill" autoFocus disabled={busy} onClick={() => setIsAsking(false)}>Keep it</button>
-              <button type="button" className="pill danger" disabled={busy} onClick={remove}>{busy ? 'Removing…' : 'Remove'}</button>
+              <button type="button" className="pill danger" disabled={busy} onClick={remove}>Remove</button>
             </div>
           </div>
         ) : (
