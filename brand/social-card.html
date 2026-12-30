@@ -1,5 +1,6 @@
 <!doctype html>
-<!-- The picture shown where someone posts a link to Strandline. To make it again:
+<!-- The picture shown where someone posts a link to Strandline. Slack shows only the square in the
+     middle, so the words and the yellow block stay inside it. To make it again:
      google-chrome --headless --allow-file-access-from-files --window-size=1200,630 --screenshot=web/public/social-card.png brand/social-card.html -->
 <meta charset="utf-8">
 <style>
@@ -9,8 +10,8 @@
     font-weight: 200 800;
   }
   body { position: relative; width: 1200px; height: 630px; margin: 0; overflow: hidden; background: #141a18; color: #e8eeeb; font-family: Atkinson; }
-  h1 { position: absolute; top: 72px; left: 80px; margin: 0; font-size: 132px; font-weight: 800; letter-spacing: -.035em; line-height: 1; }
-  p { position: absolute; top: 226px; left: 86px; margin: 0; color: #9daba5; font-size: 44px; font-weight: 500; line-height: 1.25; }
+  h1 { position: absolute; top: 84px; width: 100%; margin: 0; text-align: center; font-size: 116px; font-weight: 800; letter-spacing: -.035em; line-height: 1; }
+  p { position: absolute; top: 224px; width: 100%; margin: 0; text-align: center; color: #9daba5; font-size: 38px; font-weight: 500; line-height: 1.25; }
   svg { position: absolute; bottom: 0; left: 0; }
 </style>
 <h1>Strandline</h1>
@@ -19,7 +20,7 @@
 <script>
   // Two tide lines right across, the newer one with your save on top.
   const lines = [
-    { heights: [3, 2, 3, 4, 3, 2, 1, 2, 3, 4, 3, 2, 1, 0, 2, 3], top: 20, opacity: 1 },
+    { heights: [3, 4, 3, 2, 1, 2, 3, 2, 1, 0, 2, 3, 4, 3, 2, 3], top: 20, opacity: 1 },
     { heights: [2, 3, 2, 1, 2, 3, 3, 2, 1, 2, 3, 3, 2, 1, 2, 1], top: 140, opacity: 0.4 },
   ]
   document.querySelector('svg').innerHTML = lines
