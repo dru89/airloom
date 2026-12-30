@@ -55,7 +55,17 @@ CREATE TABLE hidden (
 ) STRICT;
 `
 
-export const AUTH_LAYOUT: Layout = { first: 1, steps: [VERSION_1, VERSION_2, VERSION_3] }
+// How much Strandline is used, saying nothing about who by. See usage.ts.
+const VERSION_4 = `
+CREATE TABLE daily_total (
+  day TEXT NOT NULL,                      -- in UTC
+  what TEXT NOT NULL,
+  total INTEGER NOT NULL,
+  PRIMARY KEY (day, what)
+) STRICT;
+`
+
+export const AUTH_LAYOUT: Layout = { first: 1, steps: [VERSION_1, VERSION_2, VERSION_3, VERSION_4] }
 
 export function openAuthDb(path: string, layout = AUTH_LAYOUT): Database.Database {
   const db = new Database(path)

@@ -10,6 +10,7 @@ LISTEN_HOST = "0.0.0.0"
 CLIENT_IP_HEADER = "Fly-Client-IP"
 INDEX_DB = "/data/index.db"
 AUTH_DB = "/data/auth.db"
+METRICS_PORT = "9091"
 ANYONE_CAN_SAVE = "true" # anyone who has joined, that is. Remove it to stop all but WRITE_ALLOWLIST
 
 [mounts]
@@ -41,3 +42,8 @@ interval = "30s"
 timeout = "5s"
 grace_period = "15s"
 headers = { Host = "strandline.link" }
+
+# Read every 15 seconds. No service above names this port, so the public can't reach it.
+[metrics]
+port = 9091
+path = "/metrics"

@@ -54,6 +54,7 @@ On your own machine you need none of these.
 | `LISTEN_HOST` | The network address to listen on. `0.0.0.0` in a container |
 | `CLIENT_IP_HEADER` | The header where your proxy puts the visitor's address, for the rate limit. Set it only behind a proxy that always overwrites it |
 | `ANYONE_CAN_SAVE` | `true` lets every account save, not only those in `WRITE_ALLOWLIST` |
+| `METRICS_PORT` | Publishes usage and health for Prometheus at `/metrics` on this port. The public must not be able to reach it |
 | `MEMBERS_MAX` | How many accounts may join in all. 200 unless set |
 | `NOTIFY_URL` | An [ntfy](https://ntfy.sh) topic, such as `https://ntfy.sh/<something unguessable>`, to tell once a day how many joined and are waiting. Anyone who knows the address can read it |
 
@@ -83,6 +84,12 @@ Hidden things disappear for everyone from Popular, Friends, and the pages for do
 | `npm run unhide account <handle>` | Shows it again. Works for a domain or link too |
 
 On the server, it is `fly ssh console -C "node server/hide-cli.ts hide ..."`, or `unhide`.
+
+## Usage
+
+`npm run usage` prints page views, sign-ins, new accounts, saves, edits and removals for the last 30 days. `npm run usage 90` goes back further. These are totals, and nothing records who did what.
+
+The live site also has a dashboard in Fly's Grafana. To add it, open https://fly-metrics.net, choose Dashboards, New, then Import, upload `docs/grafana-dashboard.json`, and pick the Prometheus data source. Usage there changes once an hour. Import the file again after changing it.
 
 ## Deploying
 

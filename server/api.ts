@@ -31,11 +31,21 @@ import { isHiddenAccount } from './hidden.ts'
 import type { WriteList } from './settings.ts'
 import { suggestAccounts } from './suggestions.ts'
 import { countSaves, createSave, deleteSave, editSave, InvalidSaveError, listSaves, listTags, SaveNotFoundError } from './saves.ts'
+import { type Counted, isPageView, type Usage } from './usage.ts'
 
 const SESSION_COOKIE = 'strandline_session'
 const SIGN_IN_COOKIE = 'strandline_sign_in'
 /** Where to go after signing in. */
 const RETURN_COOKIE = 'strandline_return'
+/** The pages, each a full load, and what to count them as. */
+const PAGE_ROUTES: Record<string, Counted> = {
+  '/': 'view:popular',
+  '/saves': 'view:saves',
+  '/friends': 'view:friends',
+  '/domain/:domain': 'view:domain',
+  '/account/:account': 'view:account',
+  '/privacy': 'view:privacy',
+}
 const COOKIE = { httpOnly: true, sameSite: 'Lax', path: '/', secure: IS_HOSTED } as const
 
 class ApiError extends Error {
@@ -53,6 +63,7 @@ export interface AppOptions {
   getDb: () => Db | null
   pages: PageFetcher
   auth: Auth
+  usage: Usage
   /** Left out in tests, where every account shows as a letter. */
   avatars?: AvatarFetcher
   /** The address a request came from. Left out in tests, where nobody is limited. */
@@ -63,7 +74,7 @@ export interface AppOptions {
   lookUpAccount?: typeof refreshIdentity
 }
 
-export function createApp({ getDb, pages, auth, avatars, addressOf, onViewersChanged = () => {}, allowlist = WRITE_LIST, lookUpAccount = refreshIdentity }: AppOptions): Hono {
+export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onViewersChanged = () => {}, allowlist = WRITE_LIST, lookUpAccount = refreshIdentity }: AppOptions): Hono {
   const app = new Hono()
   app.use(
     secureHeaders({
@@ -199,6 +210,7 @@ export function createApp({ getDb, pages, auth, avatars, addressOf, onViewersCha
     deleteCookie(c, RETURN_COOKIE, COOKIE)
     try {
       const { token } = await auth.finishSignIn(new URL(c.req.url).searchParams, ticket)
+      usage.count('sign_in')
       onViewersChanged()
       setCookie(c, SESSION_COOKIE, token, { ...COOKIE, maxAge: SESSION_DAYS * 86_400 })
       return c.redirect(page)
@@ -315,6 +327,7 @@ export function createApp({ getDb, pages, auth, avatars, addressOf, onViewersCha
     const input = await readJson<NewSaveRequest>(c, { url: 'string', title: 'string', description: 'string', note: 'string', tags: 'strings' }, ['url'])
     index()
     const rkey = await createSave(await openRepo(auth, did, allowlist), getDb, input)
+    usage.count('save')
     return c.json({ rkey }, 201)
   })
 
@@ -323,6 +336,7 @@ export function createApp({ getDb, pages, auth, avatars, addressOf, onViewersCha
     const input = await readJson<EditSaveRequest>(c, { title: 'string?', description: 'string?', note: 'string?', tags: 'strings' })
     index()
     await editSave(await openRepo(auth, did, allowlist), getDb, readKey(c), input)
+    usage.count('edit')
     return c.body(null, 204)
   })
 
@@ -330,6 +344,7 @@ export function createApp({ getDb, pages, auth, avatars, addressOf, onViewersCha
     const did = requireDid(c)
     index()
     await deleteSave(await openRepo(auth, did, allowlist), getDb, readKey(c))
+    usage.count('remove')
     return c.body(null, 204)
   })
 
@@ -341,7 +356,16 @@ export function createApp({ getDb, pages, auth, avatars, addressOf, onViewersCha
   app.all('/api/*', () => {
     throw new ApiError(404, 'not_found', 'No such route')
   })
-  for (const page of ['/saves', '/friends', '/domain/:domain', '/account/:account', '/privacy']) app.get(page, serveStatic({ path: './dist/index.html', onFound: revalidate }))
+  for (const [route, counted] of Object.entries(PAGE_ROUTES)) {
+    app.get(
+      route,
+      async (c, next) => {
+        if (isPageView(c.req.raw.headers)) usage.count(counted)
+        await next()
+      },
+      serveStatic({ path: './dist/index.html', onFound: revalidate }),
+    )
+  }
   // Their names change with their contents.
   app.use('/assets/*', serveStatic({ root: './dist', onFound: (_, c) => c.header('cache-control', 'public, max-age=31536000, immutable') }))
   app.use(serveStatic({ root: './dist', onFound: revalidate }))

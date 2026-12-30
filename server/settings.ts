@@ -20,6 +20,7 @@ export function readSettings(env: Record<string, string | undefined>) {
     origin,
     isHosted,
     listenHost: env.LISTEN_HOST || '127.0.0.1',
+    metricsPort: env.METRICS_PORT ? parseCount('METRICS_PORT', env.METRICS_PORT) : null,
     oauthPrivateKey: isHosted ? env.OAUTH_PRIVATE_KEY! : null,
     membersMax: parseCount('MEMBERS_MAX', env.MEMBERS_MAX || '200'),
     notifyUrl: env.NOTIFY_URL || null,

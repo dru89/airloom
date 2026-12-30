@@ -26,7 +26,8 @@ export function PrivacyPage() {
       <p>Strandline makes a backup each day and deletes it after 14 days. Anything deleted from Strandline stays in those backups until then.</p>
 
       <h2>What Strandline doesn’t store</h2>
-      <p>Strandline doesn’t record which pages you view or which links you open. It sets cookies only to sign you in. Your browser remembers your light or dark setting. Strandline holds your IP address in memory for up to 10 minutes, to limit how many requests one visitor can make.</p>
+      <p>Strandline doesn’t record which pages you view or which links you open. It counts page views, sign-ins, new accounts, saves, edits, and removals, and keeps one total of each per day. The totals include the kind of page, such as Popular or a domain’s page. They don’t include who did something, or which domain, account, or link it was about.</p>
+      <p>Strandline sets cookies only to sign you in. Your browser remembers your light or dark setting. Strandline holds your IP address in memory for up to 10 minutes, to limit how many requests one visitor can make.</p>
 
       <h2>Other companies</h2>
       <ul>

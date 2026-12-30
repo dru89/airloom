@@ -15,6 +15,7 @@ const { openAuthDb } = await import('./auth-db.ts')
 const { SAVES_STREAM, saveCursor } = await import('./cursor.ts')
 const { openIndex } = await import('./db.ts')
 const { PageFetcher } = await import('./pages.ts')
+const { Usage } = await import('./usage.ts')
 mock.method(console, 'warn', () => {})
 
 /** Bodies sent to the account's server that prove who the client is. */
@@ -52,8 +53,9 @@ const network: typeof fetch = async (input, init) => {
 
 const db = openIndex(':memory:')
 let served: typeof db | null = db
-const auth = createAuth(openAuthDb(':memory:'), { fetch: network, resolveHandle: async () => ALICE })
-const app = createApp({ getDb: () => served, pages: new PageFetcher(), auth, lookUpAccount: async () => {} })
+const authDb = openAuthDb(':memory:')
+const auth = createAuth(authDb, { fetch: network, resolveHandle: async () => ALICE })
+const app = createApp({ getDb: () => served, pages: new PageFetcher(), auth, usage: new Usage(authDb), lookUpAccount: async () => {} })
 
 test('publishes who it is, and only the public half of its key', async () => {
   const metadata = await (await app.request(`${ORIGIN}/oauth-client-metadata.json`)).json()

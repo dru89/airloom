@@ -65,6 +65,7 @@ To stop everyone saving, remove `ANYONE_CAN_SAVE` from `fly.toml` and merge that
 |---|---|
 | Who has joined or is waiting? | `fly ssh console -a strandline -C "node server/members-cli.ts"` |
 | What is hidden, and why? | `fly ssh console -a strandline -C "node server/hide-cli.ts hide"` |
+| How much is it used? | `fly ssh console -a strandline -C "node server/usage-cli.ts"`, or the Strandline dashboard at https://fly-metrics.net |
 | How much is stored? | `fly ssh console -a strandline -C "node server/cli.ts stats"` |
 | Which accounts can't be read? | `fly ssh console -a strandline -C "node server/cli.ts failures"` |
 | Is it healthy? | `curl https://strandline.link/api/health` |
@@ -90,7 +91,7 @@ It checks every five minutes, and a deploy can set it off if the two coincide. W
 
 ## Losing data
 
-Only `auth.db` matters. It holds sign-ins, who has joined, and what is hidden. `index.db` rebuilds itself.
+Only `auth.db` matters. It holds sign-ins, who has joined, what is hidden, and the usage totals. `index.db` rebuilds itself.
 
 Fly takes a snapshot each day and keeps 14. To take one before something risky:
 

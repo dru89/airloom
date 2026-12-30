@@ -14,6 +14,7 @@
     "members": "node --env-file-if-exists=.env server/members-cli.ts",
     "hide": "node --env-file-if-exists=.env server/hide-cli.ts hide",
     "unhide": "node --env-file-if-exists=.env server/hide-cli.ts unhide",
+    "usage": "node --env-file-if-exists=.env server/usage-cli.ts",
     "cli": "node server/cli.ts",
     "lexicons": "lex build --clear --lexicons ./lexicons --out ./shared/lexicons --import-ext .ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p web",

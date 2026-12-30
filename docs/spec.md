@@ -102,7 +102,7 @@ Two SQLite files. `index.db` can be deleted and rebuilt at any time. `auth.db` c
 - Steps only go forward. A file newer than the code, as after switching branches, is refused and left alone.
 - `auth.db` can only ever be migrated. It is copied first, with the same permissions, to `auth.db.before-upgrade.db`. The next start that has nothing to upgrade deletes the copy, since it holds live tokens.
 
-**auth.db**: OAuth state, OAuth sessions keyed by DID, browser sessions, and who has joined or is waiting (`member`, and `admission` for whether new accounts are paused), and what is hidden (`hidden`). Browser tokens are stored hashed. Only one server may open it, because an OAuth refresh token works once. `npm run members` and `npm run hide` open it beside the server, but never touch those tokens. A lock on an empty file beside each database, `auth.db.lock` and `index.db.lock`, enforces this. The system lets go of it even after a crash.
+**auth.db**: OAuth state, OAuth sessions keyed by DID, browser sessions, who has joined or is waiting (`member`, and `admission` for whether new accounts are paused), what is hidden (`hidden`), and how much Strandline is used (`daily_total`). Browser tokens are stored hashed. Only one server may open it, because an OAuth refresh token works once. `npm run members` and `npm run hide` open it beside the server, but never touch those tokens. A lock on an empty file beside each database, `auth.db.lock` and `index.db.lock`, enforces this. The system lets go of it even after a crash.
 
 Notes:
 
@@ -283,6 +283,19 @@ Two accounts are enough to put a link on Popular, and people may not want their 
 - An account still sees its own hidden saves on Your saves, and can edit them. Nothing changes in its repo, so other apps show them as before.
 - Hiding a domain hides its subdomains, since whoever has one can make any number of them.
 - The list is in `auth.db`, because it can't be read back from the network. The server copies it to the index before serving it, and again within a minute of a change. New links are checked as they arrive.
+
+### Counting use
+
+Totals only, and never who. The server adds one to the day's total for each page view, sign-in, new account, save, edit and removal, in `auth.db`, since a rebuild couldn't bring them back.
+
+- Never count by account, address, tag or link, not even hashed, and never keep a time more exact than the day. A page view records the kind of page, not which domain or account.
+- There are no unique visitors or referrers, since both need something that tells people apart.
+- A page view is a browser asking for a page, which it says in `Sec-Fetch-Dest`. That leaves out most bots, and those that give their name are left out too.
+- A new account is one that signs in for the first time, even if it then has to wait.
+- Fly's Prometheus reads `/metrics` every 15 seconds, on a port the public can't reach. Usage there changes once an hour. Live totals on a quiet site would show each visit as it happened, and so what one person did and when.
+- Health there is live: how long since the saves stream moved, and how many accounts can't be read.
+- Fly keeps about 15 days. `npm run usage` has every day since counting began, 2026-12-30.
+- `docs/grafana-dashboard.json` shows it all in Fly's Grafana. It sends no alerts. UptimeRobot does that.
 
 ### Localhost and hosted
 

@@ -2,6 +2,7 @@
 // with: each new account means reading everyone they follow.
 import type { Database } from 'better-sqlite3'
 import { MEMBERS_AT_ONCE, MEMBERS_MAX, MEMBERS_PER_DAY } from './config.ts'
+import { Usage } from './usage.ts'
 
 const DAY_MS = 86_400_000
 
@@ -33,7 +34,8 @@ export class Members {
 
   /** Call once an account has proved who it is. Lets it in if there is room, or puts it in the queue. */
   ask(did: string): Admission {
-    this.#db.prepare('INSERT OR IGNORE INTO member (did, requested_at) VALUES (?, ?)').run(did, new Date().toISOString())
+    const { changes } = this.#db.prepare('INSERT OR IGNORE INTO member (did, requested_at) VALUES (?, ?)').run(did, new Date().toISOString())
+    if (changes > 0) new Usage(this.#db).count('new_account')
     this.admit()
     const member = this.find(did)!
     if (isIn(member)) return { isMember: true }

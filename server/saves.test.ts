@@ -13,6 +13,7 @@ import { PageFetcher } from './pages.ts'
 import { ANNOTATION, BOOKMARK, CARD, putRecord } from './records.ts'
 import { putPost } from './shares.ts'
 import { parseAllowlist } from './settings.ts'
+import { PAGES, Usage } from './usage.ts'
 
 const ALICE = 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa'
 const BOB = 'did:plc:bbbbbbbbbbbbbbbbbbbbbbbb'
@@ -53,7 +54,7 @@ beforeEach(() => {
   })
   viewers = []
   const onViewersChanged = () => viewers.push(auth.signedInDids())
-  app = createApp({ getDb: () => db, pages, auth, onViewersChanged, addressOf: () => address, allowlist: new Set([ALICE]), lookUpAccount: async () => {} })
+  app = createApp({ getDb: () => db, pages, auth, usage: new Usage(authDb), onViewersChanged, addressOf: () => address, allowlist: new Set([ALICE]), lookUpAccount: async () => {} })
 })
 
 const network: typeof fetch = async (input, init) => {
@@ -607,4 +608,41 @@ test('your saves can be searched, and narrowed to a tag', async () => {
   assert.deepEqual(await find({ tag: 'to read' }), ['/looms'])
   assert.deepEqual(await find({ tag: 'craft', q: 'weaving' }), ['/100%25'])
   assert.equal((await find({ q: ' ' })).length, 3)
+})
+
+test('counts what people do, once it has worked, and keeps nothing about who', async () => {
+  const alice = await browser().signIn()
+  const { rkey } = await (await alice.save({ url: 'https://example.com/a', tags: ['secret'] })).json()
+  await alice.edit(rkey, { title: 'New' })
+  await alice.remove(rkey)
+  assert.equal((await alice.save({ url: 'nonsense' })).status, 400)
+  await browser().signIn()
+
+  const none = Object.fromEntries(PAGES.map((page) => [`view:${page}`, 0]))
+  assert.deepEqual(new Usage(authDb).sinceStart(), { ...none, sign_in: 2, new_account: 1, save: 1, edit: 1, remove: 1 })
+  const rows = authDb.prepare('SELECT * FROM daily_total').all() as { day: string }[]
+  assert.equal(rows.length, 5)
+  for (const row of rows) {
+    assert.deepEqual(Object.keys(row), ['day', 'what', 'total'])
+    assert.match(row.day, /^\d{4}-\d{2}-\d{2}$/)
+  }
+})
+
+test('counts pages people open by kind, and not those that bots and browsers read by themselves', async () => {
+  const open = (path: string, headers: Record<string, string> = {}) =>
+    app.request(ORIGIN + path, { headers: { 'sec-fetch-dest': 'document', 'user-agent': 'Mozilla/5.0 Firefox/150.0', ...headers } })
+  for (const path of ['/', '/?sign-in=failed', '/saves', '/friends', '/domain/example.com', `/account/${ALICE}`, '/privacy']) await open(path)
+  await open('/', { 'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1) Chrome/150.0' })
+  await open('/', { 'sec-purpose': 'prefetch' })
+  await open('/', { 'sec-fetch-dest': 'empty' })
+  await app.request(`${ORIGIN}/`) // as Fly's own check does
+  await open('/api/me')
+  await open('/nowhere')
+
+  const { sign_in, ...totals } = new Usage(authDb).sinceStart()
+  assert.equal(sign_in, 0)
+  assert.deepEqual(
+    PAGES.map((page) => [page, totals[`view:${page}`]]),
+    [['popular', 2], ['saves', 1], ['friends', 1], ['domain', 1], ['account', 1], ['privacy', 1]],
+  )
 })
