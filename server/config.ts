@@ -83,6 +83,9 @@ export const NOTIFY_URL = settings.notifyUrl
 /** How often to end sign-ins that have run out, and let in people who are waiting. */
 export const SESSION_CHECK_MS = 3_600_000
 
+/** How often to look for changes to what is hidden, which a command makes beside the server. */
+export const HIDDEN_CHECK_MS = 30_000
+
 /** Requests to the API from one visitor. A page waiting for titles asks 40 times a minute. */
 export const API_LIMIT = { max: 600, windowMs: 60_000 }
 /** Each sign-in started makes several requests to other servers. */

@@ -3,6 +3,7 @@ import {
 } from './config.ts'
 import { COMMENTS_SHOWN, commentFrom } from './comments.ts'
 import type { Db } from './db.ts'
+import { NOT_HIDDEN } from './hidden.ts'
 import type { PopularLink, PopularSaver } from '../shared/api.ts'
 
 const HOUR_MS = 3_600_000
@@ -42,7 +43,7 @@ export function popularLinks(db: Db, nowMs = Date.now(), viewer: string | null =
            ELSE 'other'
          END AS relation,
          link_id IN (SELECT link_id FROM visible_save WHERE did = @viewer) AS saved_by_you
-       FROM visible_save JOIN link ON link.id = link_id WHERE saved_at > @since
+       FROM visible_save JOIN link ON link.id = link_id WHERE saved_at > @since AND ${NOT_HIDDEN}
          ${onlyFollowed ? 'AND did IN (SELECT subject_did FROM follow WHERE follower_did = @viewer)' : ''}
        GROUP BY link_id, did ORDER BY saved_at DESC`,
     )

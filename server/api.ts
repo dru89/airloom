@@ -27,6 +27,7 @@ import type { PageFetcher } from './pages.ts'
 import { popularLinks } from './popular.ts'
 import { RateLimit, visitorAt } from './rate-limit.ts'
 import { openRepo, WriteNotAllowedError } from './repo.ts'
+import { isHiddenAccount } from './hidden.ts'
 import type { WriteList } from './settings.ts'
 import { suggestAccounts } from './suggestions.ts'
 import { countSaves, createSave, deleteSave, editSave, InvalidSaveError, listSaves, listTags, SaveNotFoundError } from './saves.ts'
@@ -279,7 +280,7 @@ export function createApp({ getDb, pages, auth, avatars, addressOf, onViewersCha
     const viewer = currentDid(c)
     const db = index()
     const account = findAccount(db, c.req.param('account'))
-    if (!account) throw new ApiError(404, 'not_found', 'Strandline has nothing from that account')
+    if (!account || isHiddenAccount(db, account.did)) throw new ApiError(404, 'not_found', 'Strandline has nothing from that account')
     const { did, handle } = account
     const includesShares = viewer !== null && follows(db, viewer, did)
     const relation = did === viewer ? 'you' : includesShares ? 'followed' : 'other'

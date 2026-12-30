@@ -4,6 +4,7 @@ import * as bookmark from '../shared/lexicons/community/lexicon/bookmarks/bookma
 import * as card from '../shared/lexicons/network/cosmik/card.ts'
 import { ensureAccount } from './accounts.ts'
 import { type Db, now } from './db.ts'
+import { isHiddenLink } from './hidden.ts'
 import { normalizeUrl } from './normalize-url.ts'
 import { tidToMs } from './tid.ts'
 
@@ -170,13 +171,13 @@ export function recordTime(rkey: string, createdAt: unknown): string | null {
 export function ensureLink(db: Db, normalizedUrl: string): number {
   // The no-op update makes RETURNING give back the id of a link that already exists.
   return db
-    .prepare<[string], number>(
-      `INSERT INTO link (normalized_url) VALUES (?)
+    .prepare<[string, 0 | 1], number>(
+      `INSERT INTO link (normalized_url, is_hidden) VALUES (?, ?)
        ON CONFLICT (normalized_url) DO UPDATE SET normalized_url = excluded.normalized_url
        RETURNING id`,
     )
     .pluck()
-    .get(normalizedUrl)!
+    .get(normalizedUrl, isHiddenLink(db, normalizedUrl) ? 1 : 0)!
 }
 
 function putSave(db: Db, ref: RecordRef, save: SaveFields): void {

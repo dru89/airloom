@@ -83,7 +83,8 @@ Two SQLite files. `index.db` can be deleted and rebuilt at any time. `auth.db` c
 | Table | Columns |
 |---|---|
 | `account` | `did` PK, `handle`, `pds_url`, `status` |
-| `link` | `id` PK, `normalized_url` unique, `page_title`, `page_description`, `fetch_status`, `fetched_at` |
+| `link` | `id` PK, `normalized_url` unique, `page_title`, `page_description`, `fetch_status`, `fetched_at`, `is_hidden` |
+| `hidden` | `kind` and `value` as a joint PK. A copy of the list in `auth.db` |
 | `save` | `record_uri` PK, `did`, `link_id`, `source`, `original_url`, `tags` (JSON), `created_at`, `indexed_at`, `space_uri` |
 | `annotation` | `record_uri` PK, `did`, `subject_uri`, `title`, `description`, `note`, `created_at` |
 | `note` | `record_uri` PK, `did`, `subject_uri`, `text`, `created_at`. Semble's notes |
@@ -101,7 +102,7 @@ Two SQLite files. `index.db` can be deleted and rebuilt at any time. `auth.db` c
 - Steps only go forward. A file newer than the code, as after switching branches, is refused and left alone.
 - `auth.db` can only ever be migrated. It is copied first, with the same permissions, to `auth.db.before-upgrade.db`. The next start that has nothing to upgrade deletes the copy, since it holds live tokens.
 
-**auth.db**: OAuth state, OAuth sessions keyed by DID, browser sessions, and who has joined or is waiting (`member`, and `admission` for whether new accounts are paused). Browser tokens are stored hashed. Only one server may open it, because an OAuth refresh token works once. `npm run members` opens it beside the server, but never touches those tokens. A lock on an empty file beside each database, `auth.db.lock` and `index.db.lock`, enforces this. The system lets go of it even after a crash.
+**auth.db**: OAuth state, OAuth sessions keyed by DID, browser sessions, and who has joined or is waiting (`member`, and `admission` for whether new accounts are paused), and what is hidden (`hidden`). Browser tokens are stored hashed. Only one server may open it, because an OAuth refresh token works once. `npm run members` and `npm run hide` open it beside the server, but never touch those tokens. A lock on an empty file beside each database, `auth.db.lock` and `index.db.lock`, enforces this. The system lets go of it even after a crash.
 
 Notes:
 
@@ -269,6 +270,15 @@ Each new account means reading everyone it follows, so accounts are let in at a 
 - A member stays one after signing out or running out. Accounts signed in when this was added are members.
 - Whoever runs the server can list members, let one in early, remove one, or pause new ones. The list shows when people joined, never when they visit or what they do.
 - With `NOTIFY_URL` set, one message a day gives the numbers and no names, on days when someone joined or is waiting.
+
+### Hiding
+
+Two accounts are enough to put a link on Popular, and people may not want their public saves gathered here. Whoever runs the server can hide an account, a domain or a link with `npm run hide`.
+
+- What is hidden is gone for everyone from Popular, the friends feed, and domain and account pages. A hidden account doesn't count toward Popular.
+- An account still sees its own hidden saves on Your saves, and can edit them. Nothing changes in its repo, so other apps show them as before.
+- Hiding a domain hides its subdomains, since whoever has one can make any number of them.
+- The list is in `auth.db`, because it can't be read back from the network. The server copies it to the index before serving it, and again within a minute of a change. New links are checked as they arrive.
 
 ### Localhost and hosted
 

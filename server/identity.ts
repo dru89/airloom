@@ -1,5 +1,5 @@
 import { Resolver } from 'node:dns/promises'
-import { isHandleString } from '@atproto/lex'
+import { isDidString, isHandleString } from '@atproto/lex'
 import { PLC_URL } from './config.ts'
 import { fetchJson, guardedFetch, HttpError } from './guarded-fetch.ts'
 
@@ -64,4 +64,11 @@ export async function resolveHandle(handle: string): Promise<string | null> {
   } catch {
     return null
   }
+}
+
+/** The DID of an account someone typed, as a handle or a DID. */
+export async function didOf(name: string): Promise<string> {
+  const did = isDidString(name) ? name : await resolveHandle(name.replace(/^@/, '').toLowerCase())
+  if (!did || !isDidString(did)) throw new Error(`No account found for ${name}`)
+  return did
 }
