@@ -93,6 +93,11 @@ export const API_LIMIT = { max: 600, windowMs: 60_000 }
 /** The same for a visitor who isn't signed in, which is what crawlers are. */
 export const SIGNED_OUT_LIMIT = { max: 120, windowMs: 60_000 }
 /**
+ * The same for all the bots that give their name, together, since one can have many addresses. On
+ * 2026-12-30 one made about 120 a minute, and used CPU slightly faster than the machine earns it.
+ */
+export const BOT_LIMIT = { max: 30, windowMs: 60_000 }
+/**
  * How many titles all signed-out visitors together can have fetched from other sites, outside
  * Popular. On 2026-12-30 a crawler reading every domain page set off 10,000 in an hour.
  */
@@ -121,6 +126,8 @@ export const POPULAR_WINDOW_DAYS = 7
 export const POPULAR_HALF_LIFE_HOURS = 48
 export const POPULAR_MIN_ACCOUNTS = 2
 export const POPULAR_LIMIT = 50
+/** How long signed-out visitors get the same Popular before it is worked out again. */
+export const POPULAR_KEEP_MS = 3 * 60_000
 
 export const PAGE_MAX_BYTES = 1_000_000
 export const PAGE_CONCURRENCY = 24

@@ -15,7 +15,7 @@ import { type Auth, NotMemberError, SignInCancelledError, UnknownHandleError } f
 import type { AvatarFetcher } from './avatars.ts'
 import { refreshIdentity } from './backfill.ts'
 import {
-  API_LIMIT, AVATAR_HOST, HEALTHY_CURSOR_MS, IS_HOSTED, ORIGIN, POPULAR_WINDOW_DAYS, SESSION_DAYS, SIGN_IN_LIMIT, SIGNED_OUT_LIMIT, SIGNED_OUT_TITLES, TITLE_WAIT_MS, WRITE_LIST,
+  API_LIMIT, AVATAR_HOST, BOT_LIMIT, HEALTHY_CURSOR_MS, IS_HOSTED, ORIGIN, POPULAR_KEEP_MS, POPULAR_WINDOW_DAYS, SESSION_DAYS, SIGN_IN_LIMIT, SIGNED_OUT_LIMIT, SIGNED_OUT_TITLES, TITLE_WAIT_MS, WRITE_LIST,
 } from './config.ts'
 import { loadCursor, SAVES_STREAM } from './cursor.ts'
 import type { Db } from './db.ts'
@@ -24,10 +24,10 @@ import { countLinks, type FeedPage, foldedLinks, follows, friendsFeed, listLinks
 import { normalizeUrl } from './normalize-url.ts'
 import { JWKS_PATH, METADATA_PATH } from './oauth-client.ts'
 import type { PageFetcher } from './pages.ts'
-import { popularLinks } from './popular.ts'
+import { popularLinks, type RankedLink } from './popular.ts'
 import { RateLimit, visitorAt } from './rate-limit.ts'
 import { openRepo, WriteNotAllowedError } from './repo.ts'
-import { isHiddenAccount } from './hidden.ts'
+import { hiddenKey, isHiddenAccount } from './hidden.ts'
 import type { WriteList } from './settings.ts'
 import { suggestAccounts } from './suggestions.ts'
 import { countSaves, createSave, deleteSave, editSave, InvalidSaveError, listSaves, listTags, SaveNotFoundError } from './saves.ts'
@@ -104,25 +104,29 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
     if (isElsewhere && c.req.method === 'GET') return c.redirect(ORIGIN + url.pathname + url.search)
     await next()
   })
-  const limitedTo = ({ max, windowMs }: typeof API_LIMIT) => {
+  const visitorOf = (c: Context) => {
+    const address = addressOf?.(c)
+    return address === undefined ? null : visitorAt(address)
+  }
+  /** Limits each visitor, or whoever `whoOf` says a request counts against. Null is not limited. */
+  const limitedTo = ({ max, windowMs }: typeof API_LIMIT, whoOf = visitorOf, problem = 'You’ve sent too many requests.') => {
     const limit = new RateLimit(max, windowMs)
     return async (c: Context, next: () => Promise<void>) => {
-      const address = addressOf?.(c)
-      const wait = address === undefined ? null : limit.take(visitorAt(address))
+      const who = whoOf(c)
+      const wait = who === null ? null : limit.take(who)
       if (wait !== null) {
         c.header('retry-after', String(wait))
-        throw new ApiError(429, 'too_many_requests', `You’ve sent too many requests. Try again in ${wait < 100 ? `${wait} seconds` : `${Math.ceil(wait / 60)} minutes`}.`)
+        throw new ApiError(429, 'too_many_requests', `${problem} Try again in ${wait < 100 ? `${wait} seconds` : `${Math.ceil(wait / 60)} minutes`}.`)
       }
       await next()
     }
   }
-  // Answers are costly, and a crawler with many addresses stays under the limits below. Pages still load, for link previews.
-  app.use('/api/*', async (c, next) => {
-    if (isNamedBot(c.req.raw.headers)) throw new ApiError(403, 'no_bots', 'Bots can’t use this. See /robots.txt')
-    await next()
-  })
   const [signedInLimit, signedOutLimit] = [limitedTo(API_LIMIT), limitedTo(SIGNED_OUT_LIMIT)]
-  app.use('/api/*', (c, next) => (currentDid(c) ? signedInLimit : signedOutLimit)(c, next))
+  const botLimit = limitedTo(BOT_LIMIT, () => 'bots', 'All bots share one limit here, and it’s used up.')
+  app.use('/api/*', (c, next) => {
+    const limit = currentDid(c) ? signedInLimit : isNamedBot(c.req.raw.headers) ? botLimit : signedOutLimit
+    return limit(c, next)
+  })
   app.use('/api/*', async (c, next) => {
     // Other sites can make a browser send requests here, but can't hide where they came from.
     if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header('origin') !== ORIGIN) {
@@ -169,12 +173,27 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
 
   const picturesOf = async (dids: string[]) => (await avatars?.find(dids)) ?? (() => null)
 
+  let keptPopular: { db: Db; hidden: string; links: RankedLink[]; until: number } | null = null
+  /** Popular as every signed-out visitor sees it. Kept for a while, unless titles are on their way or what is hidden changes. */
+  async function signedOutPopular(): Promise<{ list: RankedLink[]; titlesPending: boolean }> {
+    const db = index()
+    const hidden = hiddenKey(db) // before reading, in case it changes during the wait for titles
+    if (keptPopular?.db === db && keptPopular.hidden === hidden && Date.now() < keptPopular.until) {
+      return { list: keptPopular.links, titlesPending: false }
+    }
+    const latest = await withTitles((from) => popularLinks(from), (list) => list)
+    if (!latest.titlesPending) keptPopular = { db, hidden, links: latest.list, until: Date.now() + POPULAR_KEEP_MS }
+    return latest
+  }
+
   app.get('/api/popular', async (c) => {
     const from = c.req.query('from') ?? 'everyone'
     if (from !== 'everyone' && from !== 'friends') throw new ApiError(400, 'invalid_request', 'from must be everyone or friends')
     const onlyFollowed = from === 'friends'
     const viewer = onlyFollowed ? requireDid(c) : currentDid(c)
-    const { list: links, titlesPending } = await withTitles((db) => popularLinks(db, Date.now(), viewer, { onlyFollowed }), (list) => list)
+    const { list: links, titlesPending } = viewer
+      ? await withTitles((db) => popularLinks(db, Date.now(), viewer, { onlyFollowed }), (list) => list)
+      : await signedOutPopular()
     const avatarOf = await picturesOf(links.flatMap(({ savers }) => savers.map(({ did }) => did)))
     return c.json<PopularResponse>({
       windowDays: POPULAR_WINDOW_DAYS,

@@ -198,7 +198,6 @@ export interface ErrorResponse {
     | 'wrong_origin'
     | 'upstream_failed'
     | 'too_many_requests'
-    | 'no_bots'
     | 'internal'
   message: string
 }

@@ -166,7 +166,7 @@ Fetch page titles lazily, for links that are about to be displayed. Backfill bri
 
 - Use the page's `og:title`, then its `<title>`. The first usually leaves out the site's name.
 - The API waits up to a second for missing titles, so that most lists arrive complete and titles rarely change on screen. After that it answers with what it has and sets `titlesPending`, so a slow page never holds up the list. The client asks again until that is false. Fetching 24 pages at once, but only 8 from any one site, about 80–90% of the titles in a list from many sites arrived within the second when measured. With 8 in all it was under half. A page for one slow site still fills in as you watch.
-- Signed-out visitors can set off 100 fetches every 10 minutes between them, apart from those for Popular. After that they see the URL. On 2026-12-30, hours after launch, a crawler opened every domain page and set off 10,000 in an hour. That used up the machine's CPU, and had us crawling other sites on its behalf. `robots.txt` also asks crawlers to leave out domain and account pages, and the API refuses any that give their name, since this one had 25 addresses and stayed under every limit. Pages still load for them, as link previews need those.
+- Signed-out visitors can set off 100 fetches every 10 minutes between them, apart from those for Popular. After that they see the URL. On 2026-12-30, hours after launch, a crawler opened every domain page and set off 10,000 in an hour. That used up the machine's CPU, and had us crawling other sites on its behalf. `robots.txt` also asks crawlers to leave out domain and account pages, and the API gives all bots that name themselves 30 requests a minute between them, since this one had 25 addresses and stayed under every other limit. Past that they get a 429 with `Retry-After`. Pages still load for them, as link previews need those.
 - Use only pages that answer 200, since error and bot-check pages have titles of their own. Leave a failed page alone for a day.
 
 ## Comments
@@ -184,6 +184,8 @@ Most links have no comments. Of 60 accounts that had lately used Semble, 37 had 
 ## Popular
 
 For each link, take each account's most recent save in the last 7 days. Each account contributes `0.5 ^ (age in hours / 48)`. Sum these, require at least two accounts, and sort descending. An account that saved a link through both sources counts once. Window, half-life and minimum are constants in one file. Show the top 50, and link each to the original URL from its most recent save.
+
+Signed-out visitors all see the same Popular, so the server works it out once and keeps it for 3 minutes. A save made or removed meanwhile shows up after that. Hiding something takes effect as soon as the index has it. An answer still waiting for titles isn't kept, or they would seem stuck. Signed-in people always get a fresh one, as it marks their own saves and shows comments.
 
 Each link has a column per day in the viewer's time zone, with one block per save, so you can see why it ranks where it does. Seven days back from now begins partway through a day, so there are eight columns, ending with today. A day shows at most 12 blocks, then a count, and people the viewer doesn't follow are left out first. More savers also means a bigger title.
 
@@ -291,7 +293,7 @@ Totals only, and never who. The server adds one to the day's total for each page
 
 - Never count by account, address, tag or link, not even hashed, and never keep a time more exact than the day. A page view records the kind of page, not which domain or account.
 - There are no unique visitors or referrers, since both need something that tells people apart.
-- A page view is a browser asking for a page, which it says in `Sec-Fetch-Dest`. That leaves out most bots, and those that give their name are left out too.
+- A page view is a browser asking for a page, which it says in `Sec-Fetch-Dest`. That leaves out most bots, and those that give their name are left out too. A crawler that drives a real browser and doesn't say so is still counted: on 2026-12-30 one opened about 120 domain pages in five minutes.
 - A new account is one that signs in for the first time, even if it then has to wait.
 - Fly's Prometheus reads `/metrics` every 15 seconds, on a port the public can't reach. Usage there changes once an hour. Live totals on a quiet site would show each visit as it happened, and so what one person did and when.
 - Health there is live: how long since the saves stream moved, and how many accounts can't be read.

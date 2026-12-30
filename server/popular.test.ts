@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import { setAccountStatus } from './accounts.ts'
 import { createApp } from './api.ts'
 import { createAuth } from './auth.ts'
 import { openAuthDb } from './auth-db.ts'
-import { ORIGIN, SIGNED_OUT_TITLES } from './config.ts'
+import { ORIGIN, POPULAR_KEEP_MS, SIGNED_OUT_TITLES } from './config.ts'
 import { type Db, openIndex } from './db.ts'
+import { applyHidden } from './hidden.ts'
 import { PageFetcher } from './pages.ts'
 import { popularLinks } from './popular.ts'
 import { ANNOTATION, BOOKMARK, CARD, putRecord } from './records.ts'
@@ -134,6 +135,38 @@ test('signed-out visitors can only have so many titles fetched, and are not told
   const { links, titlesPending } = await read('/api/domains/site3.example/links')
   assert.deepEqual([links[0].pageTitle, titlesPending], [null, false])
   assert.equal((await read('/api/popular')).links[0].pageTitle, 'A page', 'Popular always gets its titles')
+})
+
+test('signed-out visitors share an answer for a few minutes, until what is hidden or the index changes', async (t) => {
+  mock.timers.enable({ apis: ['Date'], now: NOW })
+  t.after(() => mock.timers.reset())
+  const indexOf = (...links: string[]) => {
+    const db = openIndex(':memory:')
+    for (const link of links) for (const did of [ALICE, BOB]) save(db, did, link, 1)
+    db.prepare("UPDATE link SET fetch_status = 'ok'").run()
+    return db
+  }
+  let db = indexOf('https://example.com/1')
+  const { auth, usage } = accounts()
+  auth.didFor = (token) => (token ? ALICE : null)
+  const app = createApp({ getDb: () => db, pages: new PageFetcher(), auth, usage })
+  const read = async (cookie = '') => {
+    const { links } = await (await app.request(`${ORIGIN}/api/popular`, { headers: { cookie } })).json()
+    return links.map(({ url, savedByYou }: { url: string; savedByYou: boolean }) => [url.at(-1), savedByYou])
+  }
+  assert.deepEqual(await read(), [['1', false]])
+  for (const did of [ALICE, BOB]) save(db, did, 'https://example.com/2', 2)
+  db.prepare("UPDATE link SET fetch_status = 'ok'").run()
+  assert.deepEqual(await read(), [['1', false]])
+  assert.deepEqual(await read('strandline_session=a'), [['1', true], ['2', true]], 'signed-in people get their own')
+  assert.deepEqual(await read(), [['1', false]], 'and nobody else gets theirs')
+  mock.timers.tick(POPULAR_KEEP_MS)
+  assert.deepEqual(await read(), [['1', false], ['2', false]])
+
+  applyHidden(db, [{ kind: 'link', value: 'https://example.com/1' }])
+  assert.deepEqual(await read(), [['2', false]])
+  db = indexOf('https://example.com/3')
+  assert.deepEqual(await read(), [['3', false]])
 })
 
 test('the API says so while the index is being rebuilt', async () => {
