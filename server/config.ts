@@ -13,6 +13,8 @@ export const AVATAR_HOST = 'https://cdn.bsky.app'
 export const AVATAR_KEEP_HOURS = 6
 /** How long an answer waits for profile pictures. */
 export const AVATAR_WAIT_MS = 1_000
+/** The same for Popular's page, which shows nothing until it arrives. */
+export const PAGE_AVATAR_WAIT_MS = 200
 
 /** Hosted Jetstream instances reject sequence numbers older than this. */
 export const CURSOR_MAX_AGE_HOURS = 36

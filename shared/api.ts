@@ -25,6 +25,9 @@ export interface PopularLink {
   savers: PopularSaver[]
 }
 
+/** The id of the script element in Popular's page that holds its list. */
+export const POPULAR_IN_PAGE = 'popular'
+
 export interface PopularResponse {
   windowDays: number
   links: PopularLink[]
