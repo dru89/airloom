@@ -13,6 +13,9 @@ export const CARD = card.$nsid
 export const SAVE_COLLECTIONS = [BOOKMARK, ANNOTATION, CARD] as const
 export type SaveCollection = (typeof SAVE_COLLECTIONS)[number]
 
+/** Where each collection's records are kept. A card is a saved link or a note on one. */
+const TABLES: Record<SaveCollection, readonly string[]> = { [BOOKMARK]: ['save'], [ANNOTATION]: ['annotation'], [CARD]: ['save', 'note'] }
+
 export interface RecordRef {
   did: string
   collection: SaveCollection
@@ -20,7 +23,7 @@ export interface RecordRef {
 }
 
 /** Why a record was not indexed. */
-export type SkipReason = 'unreadable record' | 'not a URL card' | 'no http(s) link' | 'no usable time' | 'annotates another account'
+export type SkipReason = 'unreadable record' | 'not a URL or note card' | 'a note with no card or no text' | 'no http(s) link' | 'no usable time' | 'annotates another account'
 
 interface SaveFields {
   source: 'community' | 'semble'
@@ -38,7 +41,13 @@ interface AnnotationFields {
   createdAt: string
 }
 
-type Parsed = { save: SaveFields } | { annotation: AnnotationFields } | { skip: SkipReason }
+interface NoteFields {
+  subjectUri: string
+  text: string
+  createdAt: string
+}
+
+type Parsed = { save: SaveFields } | { note: NoteFields } | { annotation: AnnotationFields } | { skip: SkipReason }
 
 export function recordUri({ did, collection, rkey }: RecordRef): string {
   return `at://${did}/${collection}/${rkey}`
@@ -57,23 +66,24 @@ export function putRecord(db: Db, ref: RecordRef, value: unknown): SkipReason | 
   db.transaction(() => {
     ensureAccount(db, ref.did)
     if ('save' in parsed) putSave(db, ref, parsed.save)
+    else if ('note' in parsed) putNote(db, ref, parsed.note)
     else putAnnotation(db, ref, parsed.annotation)
   })()
   return null
 }
 
 export function deleteRecord(db: Db, ref: RecordRef): void {
-  const table = ref.collection === ANNOTATION ? 'annotation' : 'save'
-  db.prepare(`DELETE FROM ${table} WHERE record_uri = ?`).run(recordUri(ref))
+  for (const table of TABLES[ref.collection]) db.prepare(`DELETE FROM ${table} WHERE record_uri = ?`).run(recordUri(ref))
 }
 
 /** Every indexed record of one collection in one repo. */
 export function listRecordUris(db: Db, did: string, collection: SaveCollection): string[] {
-  const table = collection === ANNOTATION ? 'annotation' : 'save'
-  return db
-    .prepare<[string, string], string>(`SELECT record_uri FROM ${table} WHERE did = ? AND record_uri LIKE ? || '%'`)
-    .pluck()
-    .all(did, `at://${did}/${collection}/`)
+  return TABLES[collection].flatMap((table) =>
+    db
+      .prepare<[string, string], string>(`SELECT record_uri FROM ${table} WHERE did = ? AND record_uri LIKE ? || '%'`)
+      .pluck()
+      .all(did, `at://${did}/${collection}/`),
+  )
 }
 
 /**
@@ -89,7 +99,8 @@ export function parseRecord(ref: RecordRef, record: unknown): Parsed {
       return parseSave(ref, 'community', [record.subject], record.createdAt, tags)
     }
     case CARD: {
-      if (record.type !== 'URL') return { skip: 'not a URL card' }
+      if (record.type === 'NOTE') return parseNote(ref, record)
+      if (record.type !== 'URL') return { skip: 'not a URL or note card' }
       const contentUrl = isObject(record.content) ? record.content.url : undefined
       return parseSave(ref, 'semble', [contentUrl, record.url], record.createdAt)
     }
@@ -111,6 +122,16 @@ export function parseRecord(ref: RecordRef, record: unknown): Parsed {
       }
     }
   }
+}
+
+/** A note on a card. Like an annotation, it counts only on the same account's card. */
+function parseNote(ref: RecordRef, record: Record<string, unknown>): Parsed {
+  const subjectUri = isObject(record.parentCard) ? text(record.parentCard.uri) : null
+  const words = isObject(record.content) ? text(record.content.text)?.trim() : null
+  if (!subjectUri || !words) return { skip: 'a note with no card or no text' }
+  if (!subjectUri.startsWith(`at://${ref.did}/`)) return { skip: 'annotates another account' }
+  const createdAt = recordTime(ref.rkey, record.createdAt)
+  return createdAt ? { note: { subjectUri, text: words, createdAt } } : { skip: 'no usable time' }
 }
 
 /** Saves the first of `urls` that is a web link. */
@@ -171,6 +192,14 @@ function putSave(db: Db, ref: RecordRef, save: SaveFields): void {
     recordUri(ref), ref.did, linkId, save.source, save.originalUrl,
     JSON.stringify(save.tags), save.createdAt, now(),
   )
+}
+
+function putNote(db: Db, ref: RecordRef, note: NoteFields): void {
+  db.prepare(
+    `INSERT INTO note (record_uri, did, subject_uri, text, created_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (record_uri) DO UPDATE SET
+       subject_uri = excluded.subject_uri, text = excluded.text, created_at = excluded.created_at`,
+  ).run(recordUri(ref), ref.did, note.subjectUri, note.text, note.createdAt)
 }
 
 function putAnnotation(db: Db, ref: RecordRef, a: AnnotationFields): void {

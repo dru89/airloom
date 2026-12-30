@@ -4,10 +4,10 @@ import { call, messageOf } from './api.ts'
 import { AccountPage } from './AccountPage.tsx'
 import { DomainPage } from './DomainPage.tsx'
 import { FriendsPage } from './FriendsPage.tsx'
-import { AccountName } from './names.tsx'
+import { Header } from './Header.tsx'
 import { PopularPage } from './PopularPage.tsx'
 import { SavesPage } from './SavesPage.tsx'
-import { SignIn } from './SignIn.tsx'
+import { SignInDialog, signInFailed, SignInPage, type SignInReason, unfinished } from './SignIn.tsx'
 
 const PAGES = [
   { path: '/', name: 'Popular' },
@@ -15,12 +15,24 @@ const PAGES = [
   { path: '/saves', name: 'Your saves' },
 ]
 
+/** Whether anyone was signed in last time, so that the tabs don't appear late on every page. */
+const SIGNED_IN_KEY = 'signed-in'
+
 export function App() {
   const [me, setMe] = useState<Me | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   useEffect(() => {
-    call<Me>('GET', '/api/me').then(setMe, (err: unknown) => setProblem(messageOf(err)))
+    call<Me>('GET', '/api/me').then(
+      (found) => {
+        if (found.account) localStorage.setItem(SIGNED_IN_KEY, 'yes')
+        else localStorage.removeItem(SIGNED_IN_KEY)
+        setMe(found)
+      },
+      (err: unknown) => setProblem(messageOf(err)),
+    )
   }, [])
+  const isSignedIn = me ? me.account !== null : localStorage.getItem(SIGNED_IN_KEY) !== null
+  const [asking, setAsking] = useState(signInFailed ? unfinished : null)
 
   async function signOut() {
     try {
@@ -31,37 +43,32 @@ export function App() {
     }
   }
 
+  // Signed out, these have the sign-in form in them.
+  const needsAccount = ['/friends', '/saves'].includes(location.pathname)
   return (
-    <main>
-      <nav>
-        <a className="brand" href="/">Airloom</a>
-        {PAGES.map(({ path, name }) => (
-          <a key={path} href={path} aria-current={path === location.pathname ? 'page' : undefined}>{name}</a>
-        ))}
-        {me?.account && (
-          <span className="account">
-            <AccountName account={me.account} /> <button className="quiet" onClick={signOut}>Sign out</button>
-          </span>
-        )}
-      </nav>
+    <>
+      <Header pages={isSignedIn ? PAGES : []} me={me} onSignOut={signOut} onSignIn={needsAccount ? null : () => setAsking({})} />
       {problem && <p role="alert">{problem}</p>}
-      <Page me={me} />
-    </main>
+      <Page me={me} onSignIn={setAsking} />
+      {asking && !needsAccount && me && !me.account && <SignInDialog reason={asking} onClose={() => setAsking(null)} />}
+    </>
   )
 }
 
-function Page({ me }: { me: Me | null }) {
+function Page({ me, onSignIn }: { me: Me | null; onSignIn: (reason: SignInReason) => void }) {
   const [, kind, name] = location.pathname.split('/')
-  if (kind === 'account' && name) return <AccountPage account={name} />
-  if (kind === 'domain' && name) return <DomainPage domain={name} canWrite={me?.account?.canWrite ?? false} />
-  switch (location.pathname) {
-    case '/friends':
-      if (!me) return null
-      return me.account ? <FriendsPage /> : <SignIn title="Friends" reason="to see links from people you follow" />
-    case '/saves':
-      if (!me) return null
-      return me.account ? <SavesPage canWrite={me.account.canWrite} did={me.account.did} /> : <SignIn title="Your saves" reason="to save links" />
-    default:
-      return <PopularPage />
+  if (!kind) return <PopularPage me={me} onSignIn={onSignIn} />
+  if (kind === 'account' && name) return <AccountPage name={name} me={me} onSignIn={onSignIn} />
+  if (kind === 'domain' && name) return <DomainPage domain={name} me={me} onSignIn={onSignIn} />
+  if (kind === 'friends') {
+    if (!me) return null
+    if (me.account) return <FriendsPage me={me} />
+    return <SignInPage title="From people you follow" reason="Links saved or posted by people you follow on Bluesky, and what they said about them." />
   }
+  if (kind === 'saves') {
+    if (!me) return null
+    if (me.account) return <SavesPage me={me} did={me.account.did} />
+    return <SignInPage title="Your saves" reason="Links you keep, with a note on why. They’re stored in your own account, where anyone can see them." />
+  }
+  return <main><h1>There is nothing at this address</h1></main>
 }

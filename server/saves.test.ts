@@ -24,6 +24,9 @@ let records: Map<string, RecordValue>
 let writes: string[]
 let rejectTokens: boolean
 let signingIn: string
+/** What the account's server grants. Null grants whatever was asked for. */
+let grants: string | null
+let asked: string
 let db: Db | null
 let authDb: ReturnType<typeof openAuthDb>
 let app: ReturnType<typeof createApp>
@@ -37,6 +40,7 @@ beforeEach(() => {
   records = new Map()
   writes = []
   rejectTokens = false
+  grants = null
   db = openIndex(':memory:')
   authDb = openAuthDb(':memory:')
   const auth = createAuth(authDb, { fetch: network, resolveHandle: async (handle) => HANDLES[handle] ?? null })
@@ -81,11 +85,12 @@ const network: typeof fetch = async (input, init) => {
     case '/par': {
       const form = new URLSearchParams(await request.text())
       signingIn = HANDLES[form.get('login_hint')!]!
+      asked = form.get('scope')!
       return Response.json({ request_uri: `urn:state:${form.get('state')}`, expires_in: 300 }, { status: 201 })
     }
     case '/token':
       return Response.json({
-        access_token: 'access', refresh_token: 'refresh', token_type: 'DPoP', expires_in: 3_600, scope: 'atproto', sub: signingIn,
+        access_token: 'access', refresh_token: 'refresh', token_type: 'DPoP', expires_in: 3_600, scope: grants ?? asked, sub: signingIn,
       })
     case '/revoke':
       return Response.json({})
@@ -159,14 +164,14 @@ function browser() {
     send,
     cookies,
     /** The link the account's server sends the browser back to. */
-    async startSignIn(account: string) {
-      const { url } = await (await send('POST', '/api/login', { account })).json()
+    async startSignIn(account: string, returnTo?: string) {
+      const { url } = await (await send('POST', '/api/login', { account, returnTo })).json()
       const state = new URL(url).searchParams.get('request_uri')!.replace('urn:state:', '')
       return `/api/oauth/callback?${new URLSearchParams({ state, iss: PDS, code: 'code' }).toString()}`
     },
     async signIn(account = 'alice.example') {
       const response = await send('GET', await this.startSignIn(account))
-      assert.equal(response.headers.get('location'), '/saves')
+      assert.equal(response.headers.get('location'), '/')
       return this
     },
     save: (input: NewSaveRequest) => send('POST', '/api/saves', input),
@@ -185,7 +190,7 @@ test('signs in, and signs out for good', async () => {
   assert.equal(await alice.me(), null)
   assert.equal((await alice.send('GET', '/api/saves')).status, 401)
   await alice.signIn('@Alice.example')
-  assert.deepEqual(await alice.me(), { did: ALICE, handle: null, canWrite: true })
+  assert.deepEqual(await alice.me(), { did: ALICE, handle: null, canWrite: true, avatarUrl: null })
 
   const token = alice.cookies.get('airloom_session')!
   assert.ok(!JSON.stringify(authDb.prepare('SELECT * FROM browser_session').all()).includes(token), 'the token is stored hashed')
@@ -216,10 +221,25 @@ test('signing out of one browser leaves another signed in', async () => {
 test('refuses a sign-in that another browser started', async () => {
   const link = await browser().startSignIn('bob.example')
   const victim = browser()
-  assert.equal((await victim.send('GET', link)).headers.get('location'), '/saves?sign-in=failed')
+  assert.equal((await victim.send('GET', link)).headers.get('location'), '/?sign-in=failed')
   await victim.startSignIn('alice.example')
-  assert.equal((await victim.send('GET', link)).headers.get('location'), '/saves?sign-in=failed')
+  assert.equal((await victim.send('GET', link)).headers.get('location'), '/?sign-in=failed')
   assert.equal(await victim.me(), null)
+})
+
+test('comes back to the page the sign-in started from, and never to another site', async () => {
+  const landsOn = async (returnTo: string) => {
+    const alice = browser()
+    return (await alice.send('GET', await alice.startSignIn('alice.example', returnTo))).headers.get('location')
+  }
+  assert.equal(await landsOn('/friends'), '/friends')
+  assert.equal(await landsOn('/?link=https%3A%2F%2Fexample.com%2F'), '/?link=https%3A%2F%2Fexample.com%2F')
+  for (const elsewhere of ['https://evil.example/', '//evil.example/', '/\\evil.example/', '/.//evil.example/', '/api/logout', 'friends']) {
+    assert.equal(await landsOn(elsewhere), '/', elsewhere)
+  }
+  const alice = browser()
+  await alice.startSignIn('alice.example', '/?link=x')
+  assert.equal((await alice.send('GET', '/api/oauth/callback')).headers.get('location'), '/?link=x&sign-in=failed')
 })
 
 test('says when a handle leads nowhere, and lets a sign-in be cancelled', async () => {
@@ -228,7 +248,7 @@ test('says when a handle leads nowhere, and lets a sign-in be cancelled', async 
   assert.equal(unknown.status, 400)
   assert.equal((await unknown.json()).error, 'unknown_handle')
   const link = (await alice.startSignIn('alice.example')).replace('code=code', 'error=access_denied')
-  assert.equal((await alice.send('GET', link)).headers.get('location'), '/saves')
+  assert.equal((await alice.send('GET', link)).headers.get('location'), '/')
   assert.equal(await alice.me(), null)
 })
 
@@ -426,12 +446,14 @@ test('an account’s posts show only to those who follow it, and its titles to n
   const visitor = browser()
   const get = async (account: string) => (await (await visitor.send('GET', `/api/accounts/${account}`)).json()) as AccountResponse
   const seen = await get('Bob.example')
-  assert.deepEqual(seen.account, { did: BOB, handle: 'bob.example' })
+  assert.deepEqual(seen.account, { did: BOB, handle: 'bob.example', avatarUrl: null, relation: 'other' })
   assert.deepEqual([seen.includesShares, seen.links.length], [false, 1])
   assert.ok(!JSON.stringify(seen).includes('Relabelled'))
   await visitor.signIn()
   const followed = await get(encodeURIComponent(BOB))
   assert.deepEqual([followed.includesShares, followed.links.length], [true, 2])
+  assert.deepEqual([followed.account.relation, followed.links[0]!.activity[0]!.relation], ['followed', 'followed'])
+  assert.equal((await get(encodeURIComponent(ALICE))).account.relation, 'you')
   setAccountStatus(db!, BOB, 'deactivated')
   assert.equal((await visitor.send('GET', '/api/accounts/bob.example')).status, 404)
   assert.equal((await visitor.send('GET', '/api/accounts/nobody.example')).status, 404)
@@ -452,4 +474,85 @@ test('a write still succeeds if a rebuild begins before it finishes', async () =
   setImmediate(() => (db = null))
   assert.equal((await saving).status, 201)
   assert.equal((await alice.save({ url: 'https://example.com/b' })).status, 503)
+})
+
+test('a note goes in the annotation, and an edit to it leaves the rest alone', async () => {
+  const alice = await browser().signIn()
+  const { rkey } = await (await alice.save({ url: 'https://example.com/noted', note: ' For the diagrams ' })).json()
+  assert.equal(records.get(annotationUri(rkey))!.note, 'For the diagrams')
+  assert.equal('note' in records.get(bookmarkUri(rkey))!, false)
+  assert.equal((await alice.saves())[0]!.saverNote, 'For the diagrams')
+
+  records.get(annotationUri(rkey))!.description = 'Copied by kipclip'
+  assert.equal((await alice.edit(rkey, { note: 'For the maps' })).status, 204)
+  assert.deepEqual([records.get(annotationUri(rkey))!.note, records.get(annotationUri(rkey))!.description], ['For the maps', 'Copied by kipclip'])
+  assert.equal((await alice.edit(rkey, { note: null })).status, 204)
+  assert.equal((await alice.saves())[0]!.saverNote, null)
+})
+
+test('an edit replaces the tags on the bookmark and leaves the rest of it alone', async () => {
+  const alice = await browser().signIn()
+  const { rkey } = await (await alice.save({ url: 'https://example.com/a', tags: ['old', 'kept'] })).json()
+  const bookmark = { ...records.get(bookmarkUri(rkey))!, $enriched: { from: 'kipclip' } }
+  records.set(bookmarkUri(rkey), bookmark)
+  writes = []
+
+  assert.equal((await alice.edit(rkey, { tags: ['kept', ' new ', 'new', ''] })).status, 204)
+  assert.deepEqual(records.get(bookmarkUri(rkey)), { ...bookmark, tags: ['kept', 'new'] })
+  assert.deepEqual((await alice.saves())[0]!.tags, ['kept', 'new'])
+  await alice.edit(rkey, { tags: ['kept', 'new'] })
+  await alice.edit(rkey, { note: 'Only a note' })
+  assert.deepEqual(writes, ['putRecord', 'createRecord'], 'tags that did not change are not written')
+
+  await alice.edit(rkey, { tags: [] })
+  assert.equal('tags' in records.get(bookmarkUri(rkey))!, false)
+  assert.equal((await alice.saves())[0]!.saverNote, 'Only a note')
+})
+
+test('finds the viewer’s saves of one link, however its address was written', async () => {
+  const alice = await browser().signIn()
+  await alice.save({ url: 'https://example.com/a?utm_source=x', tags: ['b'] })
+  await alice.save({ url: 'https://example.com/b', tags: ['b', 'a'] })
+  const find = async (url: string) => alice.send('GET', `/api/saves?${new URLSearchParams({ url }).toString()}`)
+  assert.deepEqual(((await (await find('http://www.example.com/a/')).json()) as SavesResponse).saves.map(({ url }) => url), ['https://example.com/a?utm_source=x'])
+  assert.deepEqual((await (await find('https://example.com/none')).json()).saves, [])
+  assert.equal((await find('nonsense')).status, 400)
+  assert.deepEqual(await (await alice.send('GET', '/api/tags')).json(), { tags: [{ name: 'b', count: 2 }, { name: 'a', count: 1 }] })
+  await alice.save({ url: 'https://other.example/1', tags: ['c'] })
+  const near = await (await alice.send('GET', '/api/tags?url=https%3A%2F%2Fwww.other.example%2F2')).json()
+  assert.deepEqual(near.tags.map(({ name }: { name: string }) => name), ['c', 'b', 'a'], 'tags used on the same domain come first')
+  assert.equal((await browser().send('GET', '/api/tags')).status, 401)
+})
+
+test('a sign-in that can’t update saves does not count', async () => {
+  const alice = await browser().signIn()
+  const old = `atproto repo:${BOOKMARK}?action=create&action=delete repo:${ANNOTATION}`
+  authDb.prepare("UPDATE oauth_session SET value = json_set(value, '$.tokenSet.scope', ?)").run(old)
+  assert.equal(await alice.me(), null)
+  assert.equal(await (await alice.signIn()).me().then((me) => me.did), ALICE)
+
+  grants = old
+  const refused = browser()
+  const response = await refused.send('GET', await refused.startSignIn('alice.example'))
+  assert.match(response.headers.get('location')!, /sign-in=failed/)
+  assert.equal(await refused.me(), null)
+})
+
+test('your saves can be searched, and narrowed to a tag', async () => {
+  const alice = await browser().signIn()
+  await alice.save({ url: 'https://example.com/looms', title: 'Weaving basics', tags: ['Craft', 'to read'] })
+  await alice.save({ url: 'https://example.com/100%25', note: 'All about WEAVING wool', tags: ['craft'] })
+  await alice.save({ url: 'https://other.example/x_y', title: 'Something else' })
+  const find = async (query: Record<string, string>) => {
+    const { saves } = (await (await alice.send('GET', `/api/saves?${new URLSearchParams(query)}`)).json()) as SavesResponse
+    return saves.map(({ url }) => new URL(url).pathname).toSorted()
+  }
+  assert.deepEqual(await find({ q: 'weaving' }), ['/100%25', '/looms'], 'in a title or a note')
+  assert.deepEqual(await find({ q: ' wool  weaving ' }), ['/100%25'], 'every word, in any order')
+  assert.deepEqual(await find({ q: 'other.example' }), ['/x_y'], 'in the address')
+  assert.deepEqual(await find({ q: 'x_y' }), ['/x_y'])
+  assert.deepEqual(await find({ q: 'o_m' }), [], 'wildcards mean themselves')
+  assert.deepEqual(await find({ tag: 'to read' }), ['/looms'])
+  assert.deepEqual(await find({ tag: 'craft', q: 'weaving' }), ['/100%25'])
+  assert.equal((await find({ q: ' ' })).length, 3)
 })

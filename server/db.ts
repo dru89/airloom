@@ -126,7 +126,62 @@ ALTER TABLE backfill_failure ADD COLUMN attempts INTEGER NOT NULL DEFAULT 1; -- 
 ALTER TABLE backfill_failure ADD COLUMN retry_at TEXT NOT NULL DEFAULT '';
 `
 
-export const INDEX_LAYOUT: Layout = { first: 2, steps: [VERSION_2, VERSION_3] }
+// Adds the words people write about links. The repos that may hold some are marked to be read
+// again: Semble repos as failures that are due, and posts as not read yet. Old rows stay until then.
+const VERSION_4 = `
+DROP VIEW visible_save;
+DROP VIEW visible_share;
+
+-- A Semble note on one of the same account's cards.
+CREATE TABLE note (
+  record_uri TEXT PRIMARY KEY,
+  did TEXT NOT NULL,
+  subject_uri TEXT NOT NULL,              -- no foreign key: either record can arrive first
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX note_did ON note (did);
+CREATE INDEX note_subject ON note (subject_uri);
+
+ALTER TABLE share ADD COLUMN text TEXT;   -- what the post says, without the links it spells out
+
+-- As before, with notes from Semble too.
+CREATE VIEW visible_save AS
+SELECT
+  save.*,
+  min(save.created_at, save.indexed_at) AS saved_at,
+  account.handle,
+  link.normalized_url,
+  link.page_title,
+  annotation.title AS saver_title,
+  annotation.description AS saver_description,
+  CASE save.source
+    WHEN 'community' THEN annotation.note
+    ELSE (SELECT text FROM note WHERE note.subject_uri = save.record_uri ORDER BY note.created_at DESC LIMIT 1)
+  END AS saver_note
+FROM save
+JOIN account ON account.did = save.did AND account.status = 'active'
+JOIN link ON link.id = save.link_id
+LEFT JOIN annotation ON annotation.record_uri = (
+  SELECT a.record_uri FROM annotation a
+  WHERE a.subject_uri = save.record_uri AND a.did = save.did
+  ORDER BY
+    a.record_uri = replace(save.record_uri, '/community.lexicon.bookmarks.bookmark/', '/com.kipclip.annotation/') DESC,
+    a.created_at DESC
+  LIMIT 1
+)
+WHERE save.space_uri IS NULL;
+
+CREATE VIEW visible_share AS
+SELECT share.*, min(share.created_at, share.indexed_at) AS shared_at, account.handle
+FROM share JOIN account ON account.did = share.did AND account.status = 'active';
+
+INSERT OR IGNORE INTO backfill_failure (did, collection, error, failed_at, attempts, retry_at)
+SELECT DISTINCT did, 'network.cosmik.card', 'Notes not read yet', strftime('%Y-%m-%dT%H:%M:%fZ'), 0, '' FROM save WHERE source = 'semble';
+DELETE FROM circle_read WHERE collection = 'app.bsky.feed.post';
+`
+
+export const INDEX_LAYOUT: Layout = { first: 2, steps: [VERSION_2, VERSION_3, VERSION_4] }
 
 /** True for an index from before the first step, which can only be rebuilt. */
 export function isTooOld(db: Db, layout = INDEX_LAYOUT): boolean {

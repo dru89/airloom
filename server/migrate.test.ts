@@ -131,3 +131,21 @@ test('failures from before they were timed are kept, and due at once', () => {
   assert.equal(hasDueFailures(db), true)
   db.close()
 })
+
+test('an index from before comments keeps its rows, and rereads the repos that may hold some', () => {
+  const old = openIndex(path, { ...INDEX_LAYOUT, steps: INDEX_LAYOUT.steps.slice(0, 2) })
+  old.exec(`
+    INSERT INTO account (did) VALUES ('did:a'), ('did:b');
+    INSERT INTO link (id, normalized_url) VALUES (1, 'https://example.com/');
+    INSERT INTO save VALUES ('at://a/1', 'did:a', 1, 'semble', 'https://example.com/', '[]', '2026-01-01', '2026-01-01', NULL),
+                            ('at://b/1', 'did:b', 1, 'community', 'https://example.com/', '[]', '2026-01-01', '2026-01-01', NULL);
+    INSERT INTO share VALUES ('at://a/2', 1, 'did:a', 'https://example.com/', '2026-01-01', '2026-01-01');
+    INSERT INTO circle_read VALUES ('did:a', 'app.bsky.feed.post'), ('did:a', 'app.bsky.graph.follow');`)
+  old.close()
+  const db = openIndex(path)
+  assert.deepEqual([count(db, 'visible_save'), count(db, 'visible_share')], [2, 1])
+  assert.deepEqual(db.prepare('SELECT did, collection, attempts FROM backfill_failure').all(), [{ did: 'did:a', collection: 'network.cosmik.card', attempts: 0 }])
+  assert.equal(hasDueFailures(db), true)
+  assert.deepEqual(db.prepare('SELECT collection FROM circle_read').pluck().all(), ['app.bsky.graph.follow'])
+  db.close()
+})

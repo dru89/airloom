@@ -30,7 +30,7 @@
     "undici": "^8.14.1"
   },
   "devDependencies": {
-    "@fontsource-variable/schibsted-grotesk": "^6.0.0",
+    "@fontsource-variable/atkinson-hyperlegible-next": "^6.0.0",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^24.19.5",
     "@types/react": "^19.3.4",

@@ -4,6 +4,13 @@ export const AUTH_DB = process.env.AUTH_DB ?? 'auth.db'
 export const JETSTREAM_URL = process.env.JETSTREAM_URL ?? 'https://jetstream.us-east.bsky.network'
 export const RELAY_URL = process.env.RELAY_URL ?? 'https://relay1.us-west.bsky.network'
 export const PLC_URL = 'https://plc.directory'
+/** Bluesky's public API, asked only for profile pictures. */
+export const APPVIEW_URL = 'https://public.api.bsky.app'
+/** Where Bluesky serves profile pictures. The browser loads them from here. */
+export const AVATAR_HOST = 'https://cdn.bsky.app'
+export const AVATAR_KEEP_HOURS = 6
+/** How long an answer waits for profile pictures. */
+export const AVATAR_WAIT_MS = 1_000
 
 /** Hosted Jetstream instances reject sequence numbers older than this. */
 export const CURSOR_MAX_AGE_HOURS = 36

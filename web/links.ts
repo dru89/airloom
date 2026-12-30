@@ -10,3 +10,8 @@ export function withoutScheme(url: string): string {
 export function accountName({ handle, did }: { handle: string | null; did: string }): string {
   return handle ? `@${handle}` : `${did.slice(0, 16)}…`
 }
+
+/** Stands in for an account's picture. */
+export function initialOf(account: { handle: string | null; did: string }): string {
+  return accountName(account).replace('@', '').charAt(0).toUpperCase()
+}

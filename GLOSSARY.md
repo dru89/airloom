@@ -34,6 +34,14 @@ _Avoid_: Save, post (as a noun for the link)
 **Annotation**:
 A companion record that adds a saver's title, description or note to a community bookmark by the same account.
 
+**Note**:
+What a saver wrote about their own save, in a kipclip annotation or a Semble note card.
+_Avoid_: Description (often the page's own, copied by an app)
+
+**Comment**:
+Something a person said about a link, shown under their name: a save's note or the text of a shared post.
+_Avoid_: Reply, caption
+
 **Source**:
 The record format a save came from: community or Semble.
 

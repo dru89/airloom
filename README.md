@@ -35,7 +35,7 @@ Saving a link writes a real, public record, even when Airloom runs on localhost,
 
     cp .env.example .env
 
-Put the test account's DID in `WRITE_ALLOWLIST` and restart. Then open http://127.0.0.1:3000/saves and sign in. Use `127.0.0.1`, not `localhost`, or the sign-in is lost.
+Put the test account's DID in `WRITE_ALLOWLIST` and restart. Then open http://127.0.0.1:3000 and sign in. Use `127.0.0.1`, not `localhost`, or the sign-in is lost.
 
 The Friends page needs only a sign-in, not a place on that list. The first visit reads the last 30 days of posts from everyone you follow, which takes a minute or so for several hundred accounts.
 

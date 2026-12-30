@@ -110,14 +110,46 @@ test('treats a bad field as missing', () => {
   assert.equal(visible(db)[0].saver_note, 'Kept')
 })
 
-test('reads a card URL from content, then from the card, and skips notes', () => {
+test('reads a card URL from content, then from the card', () => {
   const db = openIndex(':memory:')
   putCard(db, { url: 'https://example.com/outer' })
   assert.equal(visible(db)[0].original_url, 'https://example.com/a')
   putCard(db, { url: 'https://example.com/outer', content: { $type: `${CARD}#somethingElse` } })
   assert.equal(visible(db)[0].original_url, 'https://example.com/outer')
-  const note = { type: 'NOTE', content: { $type: `${CARD}#noteContent`, text: 'hi' } }
-  assert.equal(putCard(db, note), 'not a URL card')
+  assert.equal(putCard(db, { type: 'IMAGE' }), 'not a URL or note card')
+})
+
+const cardUri = `at://${ALICE}/${CARD}/${OTHER_RKEY}`
+const NOTE_RKEY = '3n5jn4itj2n2u'
+const noteCard = (fields = {}) => ({ type: 'NOTE', content: { text: ' Good on joins ' }, parentCard: { uri: cardUri, cid: 'x' }, createdAt: CREATED, ...fields })
+const putNote = (db: Db, fields = {}, did = ALICE, rkey = NOTE_RKEY) => putRecord(db, { did, collection: CARD, rkey }, noteCard(fields))
+
+test('joins a Semble note to its card whichever arrives first, and the newest wins', () => {
+  for (const order of [[putCard, putNote], [putNote, putCard]]) {
+    const db = openIndex(':memory:')
+    for (const put of order) assert.equal(put(db), null)
+    assert.equal(visible(db)[0].saver_note, 'Good on joins')
+    putNote(db, { content: { text: 'Later' }, createdAt: '2026-12-02T10:00:00Z' }, ALICE, 'n2')
+    assert.equal(visible(db)[0].saver_note, 'Later')
+  }
+})
+
+test('listing and deleting cards covers notes', () => {
+  const db = openIndex(':memory:')
+  putCard(db)
+  putNote(db)
+  assert.deepEqual(listRecordUris(db, ALICE, CARD).toSorted(), [cardUri, `at://${ALICE}/${CARD}/${NOTE_RKEY}`])
+  deleteRecord(db, { did: ALICE, collection: CARD, rkey: NOTE_RKEY })
+  assert.equal(visible(db)[0].saver_note, null)
+})
+
+test("skips a note on nothing, with no words, or on someone else's card", () => {
+  const db = openIndex(':memory:')
+  putCard(db)
+  assert.equal(putNote(db, { parentCard: undefined }), 'a note with no card or no text')
+  assert.equal(putNote(db, { content: { text: '  ' } }), 'a note with no card or no text')
+  assert.equal(putNote(db, {}, MALLORY), 'annotates another account')
+  assert.equal(visible(db)[0].saver_note, null)
 })
 
 test('a card without createdAt gets its time from its record key', () => {
@@ -163,12 +195,13 @@ test('hides an inactive account until it returns, and removes a deleted one', ()
   const db = openIndex(':memory:')
   putBookmark(db)
   putAnnotation(db)
+  putNote(db)
   setAccountStatus(db, ALICE, 'deactivated')
   assert.equal(visible(db).length, 0)
   setAccountStatus(db, ALICE, 'active')
   assert.equal(visible(db).length, 1)
   setAccountStatus(db, ALICE, 'deleted')
-  for (const table of ['save', 'annotation', 'account']) {
+  for (const table of ['save', 'annotation', 'note', 'account']) {
     assert.equal(db.prepare(`SELECT count(*) FROM ${table}`).pluck().get(), 0)
   }
 })

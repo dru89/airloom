@@ -1,19 +1,107 @@
-import { type SubmitEvent, useState } from 'react'
-import type { SignInResponse } from '../shared/api.ts'
+import { type SubmitEvent, useEffect, useRef, useState } from 'react'
+import type { SignInRequest, SignInResponse } from '../shared/api.ts'
 import { call, messageOf } from './api.ts'
+import { withoutScheme } from './links.ts'
+import { TopLinks } from './TopLinks.tsx'
 
-export function SignIn({ title, reason }: { title: string; reason: string }) {
-  const failed = new URLSearchParams(location.search).get('sign-in') === 'failed'
-  const [message, setMessage] = useState(failed ? 'That sign-in did not finish. Try again.' : null)
+/** Set when the browser has just come back from a sign-in that didn't work. */
+export const signInFailed = takeParam('sign-in') === 'failed'
+
+/** The link someone pressed Save on before signing in. */
+export const linkToSave = takeParam('link')
+
+/** Reads something from the address, then removes it so that reloading doesn't repeat it. */
+function takeParam(name: string): string | null {
+  const url = new URL(location.href)
+  const value = url.searchParams.get(name)
+  if (value !== null) {
+    url.searchParams.delete(name)
+    history.replaceState(null, '', url)
+  }
+  return value
+}
+
+/** What someone was doing when they were asked to sign in. */
+export interface SignInReason {
+  /** The link they pressed Save on. It is picked out when they come back. */
+  link?: { url: string; title: string }
+}
+
+/** What someone was doing when a sign-in failed, so that trying again carries on with it. */
+export const unfinished: SignInReason | null = linkToSave ? { link: { url: linkToSave, title: withoutScheme(linkToSave) } } : {}
+
+/** Asks someone to sign in over the page they are on, which they come back to. */
+export function SignInDialog({ reason: { link }, onClose }: { reason: SignInReason; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    dialog.current?.showModal() // which focuses the close button, as it comes first
+    dialog.current?.querySelector('input')?.focus()
+  }, [])
+  function close() {
+    dialog.current?.close() // puts focus back where it was
+    onClose()
+  }
+  return (
+    <dialog
+      ref={dialog}
+      className="sign-in"
+      aria-labelledby="sign-in-title"
+      onClose={onClose}
+      onClick={(event) => event.target === dialog.current && close()} // the backdrop
+    >
+      <div>
+        <button className="close" aria-label="Close" onClick={close}>
+          <svg width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M3 3l12 12M15 3L3 15" /></svg>
+        </button>
+        <h2 id="sign-in-title">{link ? 'Sign in to save this link' : 'Sign in'}</h2>
+        <p>{link ? link.title : 'Save links, and see what people you follow are saving.'}</p>
+        <SignInForm returnTo={returnPath(link?.url)} />
+      </div>
+    </dialog>
+  )
+}
+
+/** This page, with the link to pick out on it. */
+function returnPath(link?: string): string {
+  const params = new URLSearchParams(location.search)
+  if (link !== undefined) params.set('link', link)
+  return params.size > 0 ? `${location.pathname}?${params}` : location.pathname
+}
+
+/** Stands in for a page that is about the signed-in account. */
+export function SignInPage({ title, reason }: { title: string; reason: string }) {
+  return (
+    <main className="signed-out">
+      <div className="columns">
+        <div>
+          <h1>{title}</h1>
+          <p className="lead-in">{reason}</p>
+          <div className="sign-in"><SignInForm returnTo={location.pathname} /></div>
+        </div>
+        <TopLinks from="everyone" title="Popular this week" />
+      </div>
+    </main>
+  )
+}
+
+function SignInForm({ returnTo }: { returnTo: string }) {
+  const [message, setMessage] = useState(signInFailed ? 'That sign-in didn’t finish. Try again.' : null)
   const [busy, setBusy] = useState(false)
+
+  // Pressing Back from the account's server can bring this page back just as it was left.
+  useEffect(() => {
+    const allowRetry = () => setBusy(false)
+    addEventListener('pageshow', allowRetry)
+    return () => removeEventListener('pageshow', allowRetry)
+  }, [])
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    const account = new FormData(event.currentTarget).get('account')
+    const account = new FormData(event.currentTarget).get('account') as string
     setBusy(true)
     setMessage(null)
     try {
-      const { url } = await call<SignInResponse>('POST', '/api/login', { account })
+      const { url } = await call<SignInResponse>('POST', '/api/login', { account, returnTo } satisfies SignInRequest)
       location.assign(url)
     } catch (err) {
       setMessage(messageOf(err))
@@ -22,20 +110,14 @@ export function SignIn({ title, reason }: { title: string; reason: string }) {
   }
 
   return (
-    <>
-      <header>
-        <h1>{title}</h1>
-        <p>Sign in with a Bluesky or other atproto account {reason}.</p>
-      </header>
-      <form className="card" onSubmit={submit}>
-        <label>
-          Handle
-          <input name="account" required placeholder="you.bsky.social" autoComplete="username" autoCapitalize="none" spellCheck={false} />
-        </label>
-        <p className="hint">You enter your password on your account’s own server. Airloom never sees it.</p>
-        {message && <p role="alert">{message}</p>}
-        <button disabled={busy}>{busy ? 'Opening your server…' : 'Sign in'}</button>
-      </form>
-    </>
+    <form onSubmit={submit}>
+      <label>
+        Your Bluesky handle
+        <input name="account" required autoFocus placeholder="you.bsky.social" autoComplete="username" autoCapitalize="none" spellCheck={false} />
+      </label>
+      {message && <p role="alert">{message}</p>}
+      <button className="pill primary" disabled={busy}>{busy ? 'Opening your server…' : 'Continue'}</button>
+      <p className="hint">You’ll enter your password on your account’s own server, never here. Any other atproto account works too.</p>
+    </form>
   )
 }

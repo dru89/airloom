@@ -7,22 +7,26 @@ import { secureHeaders } from 'hono/secure-headers'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type {
   AccountResponse, DomainResponse, EditSaveRequest, ErrorResponse, FeedResponse, Me, NewSaveRequest, PopularResponse, SavesResponse,
-  SignInRequest, SignInResponse,
+  SignInRequest, SignInResponse, TagsResponse,
 } from '../shared/api.ts'
 import { ensureAccount, findAccount, getAccount } from './accounts.ts'
 import { type Auth, SignInCancelledError, UnknownHandleError } from './auth.ts'
+import type { AvatarFetcher } from './avatars.ts'
 import { refreshIdentity } from './backfill.ts'
-import { HOST, ORIGIN, POPULAR_WINDOW_DAYS, PORT, SESSION_DAYS, TITLE_WAIT_MS, WRITE_ALLOWLIST } from './config.ts'
+import { AVATAR_HOST, HOST, ORIGIN, POPULAR_WINDOW_DAYS, PORT, SESSION_DAYS, TITLE_WAIT_MS, WRITE_ALLOWLIST } from './config.ts'
 import type { Db } from './db.ts'
 import { parseDomain } from './domain.ts'
 import { countLinks, type FeedPage, foldedLinks, follows, friendsFeed, listLinks, readingProgress } from './feed.ts'
+import { normalizeUrl } from './normalize-url.ts'
 import type { PageFetcher } from './pages.ts'
 import { popularLinks } from './popular.ts'
 import { openRepo, WriteNotAllowedError } from './repo.ts'
-import { countSaves, createSave, deleteSave, editSave, InvalidSaveError, listSaves, SaveNotFoundError } from './saves.ts'
+import { countSaves, createSave, deleteSave, editSave, InvalidSaveError, listSaves, listTags, SaveNotFoundError } from './saves.ts'
 
 const SESSION_COOKIE = 'airloom_session'
 const SIGN_IN_COOKIE = 'airloom_sign_in'
+/** Where to go after signing in. */
+const RETURN_COOKIE = 'airloom_return'
 const COOKIE = { httpOnly: true, sameSite: 'Lax', path: '/' } as const
 
 class ApiError extends Error {
@@ -40,18 +44,20 @@ export interface AppOptions {
   getDb: () => Db | null
   pages: PageFetcher
   auth: Auth
+  /** Left out in tests, where every account shows as a letter. */
+  avatars?: AvatarFetcher
   /** Called after an account signs in or out. */
   onViewersChanged?: () => void
   allowlist?: ReadonlySet<string>
   lookUpAccount?: typeof refreshIdentity
 }
 
-export function createApp({ getDb, pages, auth, onViewersChanged = () => {}, allowlist = WRITE_ALLOWLIST, lookUpAccount = refreshIdentity }: AppOptions): Hono {
+export function createApp({ getDb, pages, auth, avatars, onViewersChanged = () => {}, allowlist = WRITE_ALLOWLIST, lookUpAccount = refreshIdentity }: AppOptions): Hono {
   const app = new Hono()
   app.use(
     secureHeaders({
       // React sets style attributes from script, which style-src does not cover.
-      contentSecurityPolicy: { defaultSrc: ["'self'"], baseUri: ["'none'"], frameAncestors: ["'none'"] },
+      contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", AVATAR_HOST], baseUri: ["'none'"], frameAncestors: ["'none'"] },
       referrerPolicy: 'no-referrer',
       strictTransportSecurity: false,
     }),
@@ -97,11 +103,24 @@ export function createApp({ getDb, pages, auth, onViewersChanged = () => {}, all
     return { list: latest, titlesPending: pages.request(index(), linksIn(latest)) }
   }
 
+  const picturesOf = async (dids: string[]) => (await avatars?.find(dids)) ?? (() => null)
+
   app.get('/api/popular', async (c) => {
-    const { list: links, titlesPending } = await withTitles(popularLinks, (list) => list)
+    const from = c.req.query('from') ?? 'everyone'
+    if (from !== 'everyone' && from !== 'friends') throw new ApiError(400, 'invalid_request', 'from must be everyone or friends')
+    const onlyFollowed = from === 'friends'
+    const viewer = onlyFollowed ? requireDid(c) : currentDid(c)
+    const { list: links, titlesPending } = await withTitles((db) => popularLinks(db, Date.now(), viewer, { onlyFollowed }), (list) => list)
+    const avatarOf = await picturesOf(links.flatMap(({ savers }) => savers.map(({ did }) => did)))
     return c.json<PopularResponse>({
       windowDays: POPULAR_WINDOW_DAYS,
-      links: links.map(({ url, pageTitle, pageDescription, savers }) => ({ url, pageTitle, pageDescription, savers })),
+      links: links.map(({ url, pageTitle, pageDescription, savedByYou, savers }) => ({
+        url,
+        pageTitle,
+        pageDescription,
+        savedByYou,
+        savers: savers.map((saver) => ({ ...saver, avatarUrl: avatarOf(saver.did) })),
+      })),
       titlesPending,
     })
   })
@@ -117,17 +136,18 @@ export function createApp({ getDb, pages, auth, onViewersChanged = () => {}, all
     }
     const latest = getDb()
     const handle = (latest && getAccount(latest, did)?.handle) ?? null
-    return c.json<Me>({ account: { did, handle, canWrite: allowlist.has(did) } })
+    return c.json<Me>({ account: { did, handle, canWrite: allowlist.has(did), avatarUrl: (await picturesOf([did]))(did) } })
   })
 
   app.post('/api/login', async (c) => {
-    const { account } = await readJson<SignInRequest>(c, { account: 'string' }, ['account'])
+    const { account, returnTo } = await readJson<SignInRequest>(c, { account: 'string', returnTo: 'string' }, ['account'])
     const { url, ticket } = await auth.startSignIn(account).catch((err: unknown) => {
       if (err instanceof UnknownHandleError) throw new ApiError(400, 'unknown_handle', err.message)
       console.warn(`Could not start a sign-in: ${describe(err)}`)
       throw new ApiError(502, 'upstream_failed', 'Could not reach that account’s server. Try again in a moment.')
     })
     setCookie(c, SIGN_IN_COOKIE, ticket, { ...COOKIE, maxAge: 3_600 })
+    setCookie(c, RETURN_COOKIE, readPath(returnTo), { ...COOKIE, maxAge: 3_600 })
     return c.json<SignInResponse>({ url })
   })
 
@@ -135,15 +155,17 @@ export function createApp({ getDb, pages, auth, onViewersChanged = () => {}, all
   app.get('/api/oauth/callback', async (c) => {
     const ticket = getCookie(c, SIGN_IN_COOKIE)
     deleteCookie(c, SIGN_IN_COOKIE, COOKIE)
+    const page = readPath(getCookie(c, RETURN_COOKIE))
+    deleteCookie(c, RETURN_COOKIE, COOKIE)
     try {
       const { token } = await auth.finishSignIn(new URL(c.req.url).searchParams, ticket)
       onViewersChanged()
       setCookie(c, SESSION_COOKIE, token, { ...COOKIE, maxAge: SESSION_DAYS * 86_400 })
-      return c.redirect('/saves')
+      return c.redirect(page)
     } catch (err) {
-      if (err instanceof SignInCancelledError) return c.redirect('/saves')
+      if (err instanceof SignInCancelledError) return c.redirect(page)
       console.warn(`Sign-in failed: ${describe(err)}`)
-      return c.redirect('/saves?sign-in=failed')
+      return c.redirect(`${page}${page.includes('?') ? '&' : '?'}sign-in=failed`)
     }
   })
 
@@ -157,8 +179,15 @@ export function createApp({ getDb, pages, auth, onViewersChanged = () => {}, all
 
   async function feedResponse(read: (db: Db) => FeedPage, reading: (db: Db) => FeedResponse['reading']): Promise<FeedResponse> {
     const { list, titlesPending } = await withTitles(read, ({ links }) => links)
+    const avatarOf = await picturesOf(list.links.flatMap(({ activity }) => activity.map(({ did }) => did)))
     return {
-      links: list.links.map(({ url, pageTitle, activity, more }) => ({ url, pageTitle, activity, more })),
+      links: list.links.map(({ url, pageTitle, savedByYou, activity, more }) => ({
+        url,
+        pageTitle,
+        savedByYou,
+        activity: activity.map((each) => ({ ...each, avatarUrl: avatarOf(each.did) })),
+        more,
+      })),
       cursor: list.cursor,
       titlesPending,
       reading: reading(index()),
@@ -197,11 +226,12 @@ export function createApp({ getDb, pages, auth, onViewersChanged = () => {}, all
     const cursor = c.req.query('cursor')
     if (list === 'friends') {
       const did = requireDid(c)
-      const read = (db: Db) => listLinks(db, { domain, followedBy: did, shares: true }, cursor)
+      const read = (db: Db) => listLinks(db, { domain, followedBy: did, viewer: did, shares: true }, cursor)
       return c.json<FeedResponse>(await feedResponse(read, (db) => readingProgress(db, did)))
     }
     if (list !== 'everyone') throw new ApiError(400, 'invalid_request', 'list must be everyone or friends')
-    return c.json<FeedResponse>(await feedResponse((db) => listLinks(db, { domain, shares: false }, cursor), () => null))
+    const viewer = currentDid(c) ?? undefined
+    return c.json<FeedResponse>(await feedResponse((db) => listLinks(db, { domain, viewer, shares: false }, cursor), () => null))
   })
 
   app.get('/api/accounts/:account', async (c) => {
@@ -209,10 +239,12 @@ export function createApp({ getDb, pages, auth, onViewersChanged = () => {}, all
     const db = index()
     const account = findAccount(db, c.req.param('account'))
     if (!account) throw new ApiError(404, 'not_found', 'Airloom has nothing from that account')
-    const includesShares = viewer !== null && follows(db, viewer, account.did)
-    const read = (latest: Db) => listLinks(latest, { by: account.did, shares: includesShares }, c.req.query('cursor'))
+    const { did, handle } = account
+    const includesShares = viewer !== null && follows(db, viewer, did)
+    const relation = did === viewer ? 'you' : includesShares ? 'followed' : 'other'
+    const read = (latest: Db) => listLinks(latest, { by: did, viewer: viewer ?? undefined, shares: includesShares }, c.req.query('cursor'))
     return c.json<AccountResponse>({
-      account: { did: account.did, handle: account.handle },
+      account: { did, handle, relation, avatarUrl: (await picturesOf([did]))(did) },
       includesShares,
       ...(await feedResponse(read, (latest) => (includesShares ? readingProgress(latest, viewer) : null))),
     })
@@ -222,16 +254,23 @@ export function createApp({ getDb, pages, auth, onViewersChanged = () => {}, all
     const did = requireDid(c)
     const only = c.req.query('domain')
     const domain = only === undefined ? undefined : readDomain(only)
+    const url = readUrl(c.req.query('url')) ?? undefined
     const { list, titlesPending } = await withTitles(
-      (db) => listSaves(db, did, { cursor: c.req.query('cursor'), domain }),
+      (db) => listSaves(db, did, { cursor: c.req.query('cursor'), domain, url, tag: c.req.query('tag'), search: c.req.query('q') }),
       ({ untitled }) => untitled,
     )
     return c.json<SavesResponse>({ saves: list.saves, cursor: list.cursor, titlesPending })
   })
 
+  app.get('/api/tags', (c) => {
+    const did = requireDid(c)
+    const url = readUrl(c.req.query('url'))
+    return c.json<TagsResponse>({ tags: listTags(index(), did, url && new URL(url).hostname) })
+  })
+
   app.post('/api/saves', async (c) => {
     const did = requireDid(c)
-    const input = await readJson<NewSaveRequest>(c, { url: 'string', title: 'string', description: 'string', tags: 'strings' }, ['url'])
+    const input = await readJson<NewSaveRequest>(c, { url: 'string', title: 'string', description: 'string', note: 'string', tags: 'strings' }, ['url'])
     index()
     const rkey = await createSave(await openRepo(auth, did, allowlist), getDb, input)
     return c.json({ rkey }, 201)
@@ -239,7 +278,7 @@ export function createApp({ getDb, pages, auth, onViewersChanged = () => {}, all
 
   app.patch('/api/saves/:rkey', async (c) => {
     const did = requireDid(c)
-    const input = await readJson<EditSaveRequest>(c, { title: 'string?', description: 'string?' })
+    const input = await readJson<EditSaveRequest>(c, { title: 'string?', description: 'string?', note: 'string?', tags: 'strings' })
     index()
     await editSave(await openRepo(auth, did, allowlist), getDb, readKey(c), input)
     return c.body(null, 204)
@@ -302,6 +341,21 @@ async function readJson<T>(c: Context, fields: Record<keyof T & string, FieldTyp
     picked[name] = value
   }
   return picked as T
+}
+
+/** A path in this app, or the front page. Anything that could lead to another site is refused. */
+function readPath(path: string | undefined): string {
+  const url = path?.startsWith('/') ? URL.parse(path, ORIGIN) : null
+  if (!url || url.origin !== ORIGIN || url.pathname.startsWith('//') || url.pathname.startsWith('/api/')) return '/'
+  return url.pathname + url.search
+}
+
+/** A link in normalized form, or null if none was given. */
+function readUrl(text: string | undefined): string | null {
+  if (text === undefined) return null
+  const url = normalizeUrl(text)
+  if (!url) throw new ApiError(400, 'invalid_request', 'That is not a web address')
+  return url
 }
 
 function readDomain(text: string): string {

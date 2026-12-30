@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, call, messageOf } from './api.ts'
 
 export const TITLES_POLL_MS = 1_500
@@ -13,6 +13,7 @@ function usePolled<T>(load: (signal: AbortSignal) => Promise<T>, pollAfter: (dat
   const [data, setData] = useState<T | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
+  const waiting = useRef<(() => void)[]>([])
 
   useEffect(() => {
     const abort = new AbortController()
@@ -22,11 +23,13 @@ function usePolled<T>(load: (signal: AbortSignal) => Promise<T>, pollAfter: (dat
         const latest = await load(abort.signal)
         setData(latest)
         setMessage(null)
+        for (const done of waiting.current.splice(0)) done()
         const wait = pollAfter(latest)
         if (wait !== null) timer = setTimeout(run, wait)
       } catch (err) {
         if (abort.signal.aborted) return
         setMessage(messageOf(err))
+        for (const done of waiting.current.splice(0)) done()
         if (err instanceof ApiError && err.code === 'index_not_ready') timer = setTimeout(run, REBUILD_POLL_MS)
       }
     }
@@ -37,7 +40,16 @@ function usePolled<T>(load: (signal: AbortSignal) => Promise<T>, pollAfter: (dat
     }
   }, [load, pollAfter, version])
 
-  return { data, message, reload: useCallback(() => setVersion((v) => v + 1), []) }
+  /** Settles once the answer is in, whether or not it worked. */
+  const reload = useCallback(
+    () =>
+      new Promise<void>((resolve) => {
+        waiting.current.push(resolve)
+        setVersion((v) => v + 1)
+      }),
+    [],
+  )
+  return { data, message, reload }
 }
 
 export function useGet<T>(path: string, pollAfter: (data: T) => number | null) {

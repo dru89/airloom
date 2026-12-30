@@ -1,183 +1,162 @@
-import { type SubmitEvent, useState } from 'react'
-import type { DomainList, EditSaveRequest, NewSaveRequest, OwnSave, SavesResponse } from '../shared/api.ts'
+import { type SubmitEvent, useEffect, useState } from 'react'
+import type { Me, NewSaveRequest, SavesResponse, TagsResponse } from '../shared/api.ts'
 import { call, messageOf } from './api.ts'
-import { LinkTitle } from './names.tsx'
-import { TITLES_POLL_MS, usePages } from './usePages.ts'
+import { tagPath } from './names.tsx'
+import { useSaving } from './SaveButton.tsx'
+import { SaveEditor } from './SaveEditor.tsx'
+import { SaveRows } from './SaveRows.tsx'
+import { TITLES_POLL_MS, useGet, usePages } from './usePages.ts'
+import { YourTags } from './YourTags.tsx'
+
+const TYPING_PAUSE_MS = 200
 
 export const pollSaves = (page: SavesResponse) => (page.titlesPending ? TITLES_POLL_MS : null)
+const never = () => null
 
-export function SavesPage({ canWrite, did }: { canWrite: boolean; did: string }) {
-  const saves = usePages<SavesResponse>('/api/saves', pollSaves)
+export function SavesPage({ me, did }: { me: Me; did: string }) {
+  const [tag, pickTag] = useTagInAddress()
+  const [text, setText] = useState('')
+  const settled = useSettled(text)
+  const link = asLink(settled)
+  const search = link ? '' : settled.trim()
+  const query = new URLSearchParams(link ? { url: link } : { ...(tag !== null && { tag }), ...(search && { q: search }) })
+  const { pages, hasMore, message, reload, showMore } = usePages<SavesResponse>(`/api/saves?${query}`, pollSaves)
+  const tags = useGet<TagsResponse>('/api/tags', never)
+  const saving = useSaving(me, async () => {
+    await Promise.all([reload(), tags.reload()])
+  })
+  const [justSaved, setJustSaved] = useState<string | null>(null)
+  const saves = pages?.flatMap((page) => page.saves)
+  const canWrite = saving.canWrite ?? false
+
+  function saved(rkey: string) {
+    setJustSaved(rkey)
+    setText('')
+    if (tag !== null) pickTag(null)
+    void reload()
+  }
+
   return (
-    <>
-      <header>
-        <h1>Your saves</h1>
-        <p>Saves are public. Anyone can see them, in any app that reads them.</p>
-      </header>
-      {canWrite ? (
-        <NewSave onSaved={saves.reload} />
-      ) : (
-        <p className="card">
+    <main>
+      <h1>Your saves</h1>
+      <SearchOrSave text={text} onType={setText} canWrite={canWrite} onSaved={saved} isSavedAlready={link !== null && Boolean(saves?.length)} />
+      {!canWrite && (
+        <p className="notice">
           Airloom can’t write to this account. To allow it, add <code>{did}</code> to <code>WRITE_ALLOWLIST</code> in <code>.env</code> and restart.
         </p>
       )}
-      <SaveList saves={saves} canWrite={canWrite} onChanged={saves.reload} list="you" empty="Nothing saved yet." />
-    </>
+      <div className="columns saves">
+        {tags.data && <YourTags tags={tags.data.tags} picked={tag} onPick={pickTag} />}
+        <div>
+          {message && <p role="status">{message}</p>}
+          {!saves && !message && <p role="status">Loading…</p>}
+          {tag !== null && !link && (
+            <p className="narrowed">Tagged <strong>{tag}</strong> <button className="text" onClick={() => pickTag(null)}>Show all saves</button></p>
+          )}
+          {saves?.length === 0 && <p role="status"><Nothing link={link} search={search} tag={tag} canWrite={canWrite} /></p>}
+          {saves && <SaveRows saves={saves} saving={saving} justSaved={justSaved} list="you" onPickTag={pickTag} />}
+          {hasMore && <button className="pill more" onClick={showMore}>Show more</button>}
+        </div>
+      </div>
+      <SaveEditor saving={saving} />
+    </main>
   )
 }
 
-interface SaveListProps {
-  saves: ReturnType<typeof usePages<SavesResponse>>
+interface SearchOrSaveProps {
+  text: string
+  onType: (text: string) => void
   canWrite: boolean
-  onChanged: () => void
-  /** Which list a domain opens, or null when every save here is from the page's own domain. */
-  list: DomainList | null
-  empty: string
+  onSaved: (rkey: string) => void
+  isSavedAlready: boolean
 }
 
-export function SaveList({ saves: { pages, hasMore, message, showMore }, canWrite, onChanged, list, empty }: SaveListProps) {
-  const saves = pages?.flatMap((page) => page.saves)
-  return (
-    <>
-      {message && <p role="status">{message}</p>}
-      {!saves && !message && <p role="status">Loading…</p>}
-      {saves?.length === 0 && <p>{empty}</p>}
-      <ul className="links">
-        {saves?.map((save) => (
-          <Save key={`${save.source}/${save.rkey}`} save={save} canWrite={canWrite && save.source === 'community'} onChanged={onChanged} list={list} />
-        ))}
-      </ul>
-      {hasMore && <button className="quiet" onClick={showMore}>Show more</button>}
-    </>
-  )
-}
-
-/** Runs one request at a time and keeps its error message. */
-function useAction() {
+/** One box: words search your saves, and a link can be saved. */
+function SearchOrSave({ text, onType, canWrite, onSaved, isSavedAlready }: SearchOrSaveProps) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
-  async function run(action: () => Promise<void>) {
+  const link = canWrite ? asLink(text) : null
+
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!link || busy) return
     setBusy(true)
     setMessage(null)
     try {
-      await action()
+      const { rkey } = await call<{ rkey: string }>('POST', '/api/saves', { url: link } satisfies NewSaveRequest)
+      onSaved(rkey)
     } catch (err) {
       setMessage(messageOf(err))
     } finally {
       setBusy(false)
     }
   }
-  return { busy, message, run }
-}
 
-function fieldsOf(form: HTMLFormElement): Record<string, string> {
-  return Object.fromEntries([...new FormData(form)].map(([name, value]) => [name, typeof value === 'string' ? value : '']))
-}
-
-function NewSave({ onSaved }: { onSaved: () => void }) {
-  const { busy, message, run } = useAction()
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const form = event.currentTarget
-    const { url = '', title, description, tags = '' } = fieldsOf(form)
-    const request: NewSaveRequest = { url, title, description, tags: tags.split(',') }
-    void run(async () => {
-      await call('POST', '/api/saves', request)
-      form.reset()
-      onSaved()
-    })
-  }
+  const label = canWrite ? 'Search your saves, or paste a link to save' : 'Search your saves'
   return (
-    <form className="card" onSubmit={submit}>
-      <label>
-        Link
-        <input name="url" type="url" required placeholder="https://" />
-      </label>
-      <details>
-        <summary>Add a title, description or tags</summary>
-        <WordFields />
-        <label>
-          Tags, separated by commas
-          <input name="tags" />
-        </label>
-      </details>
+    <form className="search" role="search" onSubmit={submit}>
+      <input
+        type="search"
+        aria-label={label}
+        placeholder={label}
+        autoCapitalize="none"
+        autoComplete="off"
+        spellCheck={false}
+        value={text}
+        readOnly={busy}
+        onChange={(event) => {
+          onType(event.target.value)
+          setMessage(null)
+        }}
+      />
+      {link && <button className="pill primary" disabled={busy}>{busy ? 'Saving…' : isSavedAlready ? 'Save again' : 'Save'}</button>}
       {message && <p role="alert">{message}</p>}
-      <button disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+      {link && isSavedAlready && !message && <p role="status">You already saved this.</p>}
     </form>
   )
 }
 
-function WordFields({ save }: { save?: OwnSave }) {
-  return (
-    <>
-      <label>
-        Title
-        <input name="title" defaultValue={save?.saverTitle ?? ''} placeholder={save?.pageTitle ?? ''} />
-      </label>
-      <label>
-        Description
-        <textarea name="description" rows={3} defaultValue={save?.saverDescription ?? ''} />
-      </label>
-    </>
-  )
+function Nothing({ link, search, tag, canWrite }: { link: string | null; search: string; tag: string | null; canWrite: boolean }) {
+  if (link) return canWrite ? 'You haven’t saved this link yet.' : 'You haven’t saved this link.'
+  if (search) return <>Nothing {tag !== null && 'with this tag '}matches “{search}”.</>
+  if (tag !== null) return 'You have no saves with this tag.'
+  return <>Nothing saved yet. {canWrite && 'Paste a link above, or '}<a className="text" href="/">{canWrite ? 'find one in Popular' : 'See what’s popular'}</a>.</>
 }
 
-function Save({ save, canWrite, onChanged, list }: { save: OwnSave } & Pick<SaveListProps, 'canWrite' | 'onChanged' | 'list'>) {
-  const [mode, setMode] = useState<'view' | 'edit' | 'delete'>('view')
-  const { busy, message, run } = useAction()
-
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const { title, description } = fieldsOf(event.currentTarget)
-    // Send only what changed, so an edit made meanwhile in another app survives.
-    const request: EditSaveRequest = {
-      ...(title !== (save.saverTitle ?? '') && { title }),
-      ...(description !== (save.saverDescription ?? '') && { description }),
-    }
-    void run(async () => {
-      await call('PATCH', `/api/saves/${save.rkey}`, request)
-      setMode('view')
-      onChanged()
-    })
+/** The tag the list is narrowed to, kept in the address so that Back and bookmarks work. */
+function useTagInAddress() {
+  const [tag, setTag] = useState(tagInAddress)
+  useEffect(() => {
+    const read = () => setTag(tagInAddress())
+    addEventListener('popstate', read)
+    return () => removeEventListener('popstate', read)
+  }, [])
+  function pick(next: string | null) {
+    history.pushState(null, '', next === null ? '/saves' : tagPath(next))
+    setTag(next)
+    scrollTo({ top: 0 })
   }
-  const remove = () =>
-    run(async () => {
-      await call('DELETE', `/api/saves/${save.rkey}`)
-      onChanged()
-    })
+  return [tag, pick] as const
+}
 
-  return (
-    <li>
-      <LinkTitle url={save.url} title={save.saverTitle ?? save.pageTitle} list={list} />
-      {save.saverDescription && <p className="description">{save.saverDescription}</p>}
-      <p className="hint">
-        <time dateTime={save.savedAt}>{new Date(save.savedAt).toLocaleDateString([], { dateStyle: 'medium' })}</time>
-        {save.tags.map((tag) => <span key={tag}>#{tag}</span>)}
-        {save.source === 'semble' && (
-          <a href={`https://semble.so/url?id=${encodeURIComponent(save.url)}`}>Manage in Semble</a>
-        )}
-        {canWrite && mode === 'view' && (
-          <>
-            <button className="quiet" onClick={() => setMode('edit')}>Edit</button>
-            <button className="quiet" onClick={() => setMode('delete')}>Delete</button>
-          </>
-        )}
-        {mode === 'delete' && (
-          <>
-            <span>Delete this save?</span>
-            <button className="quiet danger" disabled={busy} onClick={remove}>{busy ? 'Deleting…' : 'Delete'}</button>
-            <button className="quiet" disabled={busy} onClick={() => setMode('view')}>Keep</button>
-          </>
-        )}
-      </p>
-      {mode === 'edit' && (
-        <form onSubmit={submit}>
-          <WordFields save={save} />
-          <button disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>{' '}
-          <button type="button" className="quiet" disabled={busy} onClick={() => setMode('view')}>Cancel</button>
-        </form>
-      )}
-      {message && <p role="alert">{message}</p>}
-    </li>
-  )
+function tagInAddress(): string | null {
+  return new URLSearchParams(location.search).get('tag') || null
+}
+
+/** The text once typing pauses. Clearing it takes effect at once. */
+function useSettled(text: string): string {
+  const [settled, setSettled] = useState(text)
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(text), TYPING_PAUSE_MS)
+    return () => clearTimeout(timer)
+  }, [text])
+  return text === '' ? '' : settled
+}
+
+/** The link someone typed, or null if it reads as a search. "example.com/page" is a link, but "node.js" may not be. */
+function asLink(text: string): string | null {
+  const typed = text.trim()
+  if (/^https?:\/\/[^\s/]+\S*$/i.test(typed)) return URL.canParse(typed) ? typed : null
+  const full = `https://${typed}`
+  return /^(www\.[^\s/]+\.\S+|[\w-]+(\.[\w-]+)+\/\S*)$/i.test(typed) && URL.canParse(full) ? full : null
 }

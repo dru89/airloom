@@ -10,7 +10,8 @@ import { standardGuardedFetch } from './guarded-fetch.ts'
 import { resolveHandle } from './identity.ts'
 import { ANNOTATION, BOOKMARK } from './records.ts'
 
-const SCOPE = `atproto repo:${BOOKMARK}?action=create&action=delete repo:${ANNOTATION}`
+/** To create, update and delete records in these two collections, and nothing else. */
+const SCOPE = `atproto repo:${BOOKMARK} repo:${ANNOTATION}`
 const STATE_MAX_AGE_MS = 3_600_000
 
 export class UnknownHandleError extends Error {}
@@ -74,6 +75,7 @@ export function createAuth(db: Database, options: AuthOptions = {}) {
         if (err instanceof OAuthCallbackError && err.params.get('error') === 'access_denied') throw new SignInCancelledError()
         throw err
       })
+      if (!canUpdateSaves((await session.getTokenInfo(false)).scope)) throw new Error('The account’s server did not grant what was asked for')
       const token = randomToken()
       const expiresAt = new Date(Date.now() + SESSION_DAYS * 86_400_000).toISOString()
       db.prepare('DELETE FROM browser_session WHERE expires_at < ?').run(new Date().toISOString())
@@ -81,17 +83,19 @@ export function createAuth(db: Database, options: AuthOptions = {}) {
       return { did: session.did, token }
     },
 
-    /** The signed-in account, or null. Also null once its OAuth session has ended. */
+    /**
+     * The signed-in account, or null. Also null once its OAuth session has ended, or if that began
+     * before Airloom asked to update saves, since the account's server would refuse to renew it.
+     */
     didFor(token: string | undefined): string | null {
       if (!token) return null
-      return (
-        db
-          .prepare<[string, string], string>(
-            'SELECT did FROM browser_session JOIN oauth_session USING (did) WHERE token_hash = ? AND expires_at > ?',
-          )
-          .pluck()
-          .get(hash(token), new Date().toISOString()) ?? null
-      )
+      const found = db
+        .prepare<[string, string], { did: string; scope: string | null }>(
+          `SELECT did, value ->> '$.tokenSet.scope' AS scope FROM browser_session JOIN oauth_session USING (did)
+           WHERE token_hash = ? AND expires_at > ?`,
+        )
+        .get(hash(token), new Date().toISOString())
+      return found && canUpdateSaves(found.scope) ? found.did : null
     },
 
     async signOut(token: string): Promise<void> {
@@ -113,6 +117,13 @@ export function createAuth(db: Database, options: AuthOptions = {}) {
 
 export function signedInDids(db: Database): string[] {
   return db.prepare<[], string>('SELECT did FROM oauth_session').pluck().all()
+}
+
+function canUpdateSaves(scope: string | null): boolean {
+  return (scope ?? '').split(' ').some((each) => {
+    const [name, actions] = each.split('?')
+    return name === `repo:${BOOKMARK}` && (actions === undefined || new URLSearchParams(actions).getAll('action').includes('update'))
+  })
 }
 
 function read(value: unknown) {

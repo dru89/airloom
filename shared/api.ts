@@ -6,6 +6,12 @@ export interface PopularSaver {
   handle: string | null
   /** The account's most recent save of the link. ISO 8601, UTC. */
   savedAt: string
+  /** The account's Bluesky profile picture, if it has one and it arrived in time. */
+  avatarUrl: string | null
+  /** How the viewer knows this account. Everyone is "other" when signed out. */
+  relation: 'you' | 'followed' | 'other'
+  /** What the saver said about the link. Only from the viewer and accounts they follow. */
+  comment: string | null
 }
 
 export interface PopularLink {
@@ -13,6 +19,8 @@ export interface PopularLink {
   url: string
   pageTitle: string | null
   pageDescription: string | null
+  /** True when the viewer has ever saved the link, even if too long ago to be in `savers`. */
+  savedByYou: boolean
   /** At least two distinct accounts, most recent first. */
   savers: PopularSaver[]
 }
@@ -32,12 +40,15 @@ export interface Me {
     handle: string | null
     /** False when the account is not on the server's allowlist, so it can only look. */
     canWrite: boolean
+    avatarUrl: string | null
   } | null
 }
 
 export interface SignInRequest {
   /** A handle or DID. */
   account: string
+  /** The page of Airloom to come back to, as a path. The front page when left out. */
+  returnTo?: string
 }
 
 export interface SignInResponse {
@@ -55,7 +66,10 @@ export interface OwnSave {
   /** ISO 8601, UTC. */
   savedAt: string
   saverTitle: string | null
+  /** Often the page's own description, copied by the app that made the save. */
   saverDescription: string | null
+  /** What the saver said about the link. */
+  saverNote: string | null
   pageTitle: string | null
 }
 
@@ -76,12 +90,18 @@ export interface FeedActivity {
   at: string
   /** The Bluesky post, for a share. */
   postUrl: string | null
+  /** The save's note or the post's text. Only from the viewer and accounts they follow. */
+  comment: string | null
+  avatarUrl: string | null
+  relation: PopularSaver['relation']
 }
 
 export interface FeedLink {
   /** The original URL from the newest activity. */
   url: string
   pageTitle: string | null
+  /** True when the viewer has ever saved the link. */
+  savedByYou: boolean
   /** Newest first. At most one save and one share per account. */
   activity: FeedActivity[]
   /** Set on the last link shown from an account that has more that day. Only the friends feed folds. */
@@ -120,7 +140,7 @@ export interface DomainResponse {
 }
 
 export interface AccountResponse extends FeedResponse {
-  account: { did: string; handle: string | null }
+  account: Pick<PopularSaver, 'did' | 'handle' | 'avatarUrl' | 'relation'>
   /** True when the viewer follows the account. Otherwise the list has only its saves. */
   includesShares: boolean
 }
@@ -130,12 +150,21 @@ export interface NewSaveRequest {
   tags?: string[]
   title?: string
   description?: string
+  note?: string
 }
 
-/** Fields left out stay as they are. Null or an empty string removes one. */
+/** The tags on the viewer's saves, the likeliest to be wanted first. */
+export interface TagsResponse {
+  /** `count` is how many of the viewer's saves have the tag. */
+  tags: { name: string; count: number }[]
+}
+
+/** Fields left out stay as they are. Null or an empty string removes one. `tags` replaces them all. */
 export interface EditSaveRequest {
   title?: string | null
   description?: string | null
+  note?: string | null
+  tags?: string[]
 }
 
 export interface ErrorResponse {

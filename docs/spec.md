@@ -25,7 +25,7 @@ Two decisions follow. Popular reads Semble as well as community bookmarks, over 
 
 | Collection | Use | Access |
 |---|---|---|
-| `community.lexicon.bookmarks.bookmark` | Saves | Read, create, delete |
+| `community.lexicon.bookmarks.bookmark` | Saves | Read, create, update, delete |
 | `com.kipclip.annotation` | Saver's title, description, note | Read, create, update, delete |
 | `network.cosmik.card` where `type` is `URL` | Saves from Semble | Read |
 | `app.bsky.feed.post` | Shares | Read |
@@ -52,7 +52,7 @@ Rules:
 - **Write with the bookmark's record key.** kipclip looks annotations up by key, not by `subject`. In the live data 98% of annotations share their bookmark's key.
 - **Read by `subject`.** If several annotations name one bookmark, prefer the one with the matching key, then the newest.
 - **Ignore an annotation whose repo differs from its subject's repo.** Otherwise anyone could retitle someone else's save.
-- Write one only when the user types a title or description. When both records are new, create them in one `applyWrites` call.
+- Write one only when the user types a title, description or note. When both records are new, create them in one `applyWrites` call.
 - When editing, change only the fields the user edited and keep the rest, since kipclip may have written them.
 - When deleting a save, delete its annotation too, if one exists. Delete any under other keys as well.
 - Before editing or deleting, read the records from the repo, since the index can be a moment behind another app. An edit fails if the annotation changed after it was read.
@@ -61,7 +61,9 @@ Rules:
 
 ### Semble card
 
-Read `content.url`, falling back to `url` if that is not a web link. Skip cards whose `type` is not `URL`. Semble's own page metadata is ignored, since page titles come from the page. `createdAt` is optional here; see Timestamps under Sync.
+Read `content.url`, falling back to `url` if that is not a web link. Semble's own page metadata is ignored, since page titles come from the page. `createdAt` is optional here; see Timestamps under Sync.
+
+A card whose `type` is `NOTE` is a comment on another card, named in `parentCard`, with its words in `content.text`. As with annotations, ignore a note whose repo differs from its card's, and use the newest if there are several. Skip cards of any other type.
 
 ### Links in a post
 
@@ -70,6 +72,7 @@ Read links from two places: the external embed card (including one nested beside
 - Each distinct normalized URL in the post is one share. A card and a facet for the same URL count once.
 - Skip replies, reposts, links inside a quoted post, and links to `bsky.app` or the GIF hosts Bluesky embeds (Tenor, Giphy and Klipy).
 - A post update replaces all of that post's shares. A post delete removes them all.
+- Keep the post's text with each share, minus any link it spells out, since the feed shows the link already. A link behind words, such as "this essay", keeps them.
 
 ## Data model
 
@@ -83,7 +86,8 @@ Two SQLite files. `index.db` can be deleted and rebuilt at any time. `auth.db` c
 | `link` | `id` PK, `normalized_url` unique, `page_title`, `page_description`, `fetch_status`, `fetched_at` |
 | `save` | `record_uri` PK, `did`, `link_id`, `source`, `original_url`, `tags` (JSON), `created_at`, `indexed_at`, `space_uri` |
 | `annotation` | `record_uri` PK, `did`, `subject_uri`, `title`, `description`, `note`, `created_at` |
-| `share` | `record_uri` and `link_id` as a joint PK, `did`, `original_url`, `created_at`, `indexed_at` |
+| `note` | `record_uri` PK, `did`, `subject_uri`, `text`, `created_at`. Semble's notes |
+| `share` | `record_uri` and `link_id` as a joint PK, `did`, `original_url`, `created_at`, `indexed_at`, `text` |
 | `follow` | `record_uri` PK, `follower_did`, `subject_did` |
 | `circle_read` | `did` and `collection` as a joint PK: whose follows and posts have been read |
 | `sync_cursor` | `stream` PK, `seq`, `updated_at` |
@@ -92,7 +96,8 @@ Two SQLite files. `index.db` can be deleted and rebuilt at any time. `auth.db` c
 **Changing a layout.** Each file's layout is a list of SQL steps in code, and its `user_version` records the last one applied. A new file runs the whole list and an old one runs the rest, before anything is served. They run in one transaction, so a failure leaves the file as it was.
 
 - Add a step for any change that SQL alone can make. This keeps page titles, and saves from repos that can't be read today.
-- If a change to `index.db` needs records read again, rebuild it: fold the steps into one with a higher `first` version. Older files are then rebuilt on the next start. The same shortens a list that has grown long.
+- If a change to `index.db` needs records read again, the step marks what to read. For the save collections, add the repos to `backfill_failure` with an empty `retry_at`, so they are due at once. For posts and follows, delete their `circle_read` rows. The next start then reads them with the site up. Old rows show until their repo is read, and a restart carries on where it stopped.
+- To shorten a list that has grown long, fold the steps into one with a higher `first` version. Older files are then rebuilt on the next start.
 - Steps only go forward. A file newer than the code, as after switching branches, is refused and left alone.
 - `auth.db` can only ever be migrated. It is copied first, with the same permissions, to `auth.db.before-upgrade.db`. The next start that has nothing to upgrade deletes the copy, since it holds live tokens.
 
@@ -101,7 +106,7 @@ Two SQLite files. `index.db` can be deleted and rebuilt at any time. `auth.db` c
 Notes:
 
 - `share` needs the joint key because one post can hold several links. Every other record table is keyed on record URI alone.
-- `annotation` has no foreign key to `save`, because either can arrive first.
+- `annotation` and `note` have no foreign key to `save`, because either can arrive first.
 - `space_uri` is null for public records, which is every record in v1. In Spaces each record lives in exactly one space and the space controls access, so this says more than a public/private flag. Every query that serves public data filters on `space_uri IS NULL` from the start.
 - `follow` keeps `record_uri` because a delete event identifies an unfollow only by its record.
 
@@ -160,11 +165,35 @@ Fetch page titles lazily, for links that are about to be displayed. Backfill bri
 - The API waits up to a second for missing titles, so that most lists arrive complete and titles rarely change on screen. After that it answers with what it has and sets `titlesPending`, so a slow page never holds up the list. The client asks again until that is false. Fetching 24 pages at once, but only 8 from any one site, about 80–90% of the titles in a list from many sites arrived within the second when measured. With 8 in all it was under half. A page for one slow site still fills in as you watch.
 - Use only pages that answer 200, since error and bot-check pages have titles of their own. Leave a failed page alone for a day.
 
+## Comments
+
+What people say about a link comes from three places: the `note` on a kipclip annotation, a Semble note, and the text of a Bluesky post that shares it. All three appear as a comment under the name of the person who wrote it.
+
+- **Show comments only from the viewer and accounts they follow**, on every page. Otherwise anyone could put words on a popular link by saving it. Signed-out viewers see none.
+- A post's text leaves out a link that stands alone, on its own line or after a finished sentence, because the feed shows the link already. A link inside a sentence stays, or the sentence would have a hole in it.
+- Airloom writes comments to the annotation's `note`, which kipclip defines as the user's own.
+- **Never show an annotation's `description` as a comment.** Apps often copy the page's description there. On 2026-12-29, 61 of the 96 we could compare were the same as the page's.
+- Leave out a comment that only repeats the page title, and the text automations write on every save. That was at least 329 of 527 kipclip notes on the same day.
+
+Most links have no comments. Of 60 accounts that had lately used Semble, 37 had written a note.
+
 ## Popular
 
 For each link, take each account's most recent save in the last 7 days. Each account contributes `0.5 ^ (age in hours / 48)`. Sum these, require at least two accounts, and sort descending. An account that saved a link through both sources counts once. Window, half-life and minimum are constants in one file. Show the top 50, and link each to the original URL from its most recent save.
 
-The page is a loom. Each link is a thread across the window with a dot per account, so you can see why it ranks where it does, and the two most recent accounts are named under the title. Opening a thread lists every account and when it saved the link. This is a starting point, chosen from four layouts on the `prototype/popular-layout` branch.
+Each link has a column per day in the viewer's time zone, with one block per save, so you can see why it ranks where it does. Seven days back from now begins partway through a day, so there are eight columns, ending with today. A day shows at most 12 blocks, then a count, and people the viewer doesn't follow are left out first. More savers also means a bigger title.
+
+Colour says who saved: yellow for the viewer, green for people they follow, violet for anyone else, which is every block when signed out. Blocks get paler with age, as those saves count for less. A row names only people the viewer follows. Selecting a link shows its description, everyone who saved it and when, and [comments](#comments). That is a panel beside the list on a wide screen, and opens in place on a narrow one.
+
+The panel repeats the blocks above the list of savers. Pointing at a block picks out that saver in the list, and pointing at a saver picks out their block. In the list each saver has their Bluesky profile picture, or a letter without one. The server asks Bluesky's public API for the picture URLs, keeps them in memory, and waits at most a second. The browser loads the pictures from Bluesky's CDN, the only other host the page may load images from. Pictures Bluesky labels as adult or hidden are left out.
+
+The page follows the system's light or dark setting unless the viewer picks one from the header, which that browser remembers.
+
+**Save** writes a bookmark with just the URL, in one press. The list keeps its order until the page is reloaded, so nothing moves under the pointer. The button then says "Saved" and opens an editor for the note and tags, with a way to remove the save. The editor is beside the button on a wide screen and a sheet on a phone. It opens only when asked for, so saving stays quick. Typing a tag narrows the viewer's own tags to those that match and offers to add a new one, which steers people to tags they already have. A name that differs only in case picks the existing tag. Text left in the box when the editor closes is ignored, as it may only have been a search. Up to eight tags show at once, each with how many of the viewer's saves have it. Tags the viewer has used on the same domain come first, then their most used.
+
+Tags other people use aren't suggested, because too few agree. On 2026-12-29, two or more accounts had put the same tag on only 5 of 168 popular links. By domain it was better, at 682 of 4,092 links saved that week, but mostly with broad tags such as `atproto` for github.com. If that changes, suggest only tags that several accounts agree on, as anyone can tag a link with anything.
+
+Removing asks again if the save has a note, title or tags, since those go too. Pressing outside the editor closes it unless something was changed. If the viewer saved the link more than once, it opens the latest community save and says how many there are. A link saved only on Semble shows its note and leads to Semble.
 
 ## The viewer's saves
 
@@ -172,11 +201,21 @@ Newest first, from both sources. An account can save the same link again, and ea
 
 Airloom only reads Semble cards, since they also belong to Semble collections. Each one links to its page on Semble, where it can be managed.
 
+One box both searches and saves. Words narrow the list to saves that contain all of them, in the title, address, note, description or tags. A web address shows whether the viewer already saved it, and offers to save it either way. An address without `https://` counts only if it has a path or starts with `www.`, since something like "node.js" is more likely a search.
+
+The viewer's tags are beside the list, or above it on a phone, with a block for each save. Picking one narrows the list and puts the tag in the page's address, so Back and bookmarks work. Saves are grouped into today, the past week, and then months. A save shows five tags and a count of the rest, which opens them. The editor shows them all.
+
+Edit opens the same editor as [Popular](#popular), for that save and not the latest of its link. Here it can also change the title, and the description if there is one.
+
 ## Friends feed
 
 Saves and shares by accounts the viewer follows, newest first, grouped by link. Each entry names an account once and says whether it saved the link, posted it or both. "Posted" links to the Bluesky post. Repeat saves and shares collapse to the latest of each. The viewer's own saves and shares are left out. Like Popular, it shows the page title and never a saver's.
 
 One busy account must not bury the rest, so each account gets its newest three links a day (in UTC), and the last of those carries a line such as "12 more from @name" that opens the others in place. A link from two or more followed accounts is always shown and doesn't count toward anyone's three. Folding by day still works when two busy accounts take turns, where collapsing runs of links would not. A cursor holds the time its first page was read, and later pages ignore anything newer, so new links can't move others in or out of a fold between pages. A domain's Friends list isn't folded.
+
+Links are grouped under the day of their latest save or share, in the viewer's time zone. Notes and post text appear under each link, with the account's name when several accounts are involved. Links in a row from one account sit together under one name and face. Saving works as it does on Popular.
+
+Beside the feed is a short list of links that at least two followed accounts saved this week. It is Popular, counting only those accounts, and is hidden when there are none.
 
 While the followed accounts are still being read, the page shows what it has and how far along it is.
 
@@ -188,9 +227,10 @@ Every link shows its title, which opens the page, and beside it its domain, whic
 
 - "Everyone" leaves out shares, since we hold them only for accounts that signed-in people follow. So "Friends" can have links that "Everyone" does not.
 - "You" is the same list as Your saves, narrowed to the domain, so saves can be edited there. A link saved twice counts twice.
+- Saving from a list changes its button and the counts but not the list, as the link would jump to the top.
 - A domain is an exact host without its `www.`, whatever the port. That suits `someone.substack.com` but mixes unrelated people on `github.com`.
 
-**An account** has one list: its saves, plus its shares if the viewer follows it. The page can be opened by handle or DID.
+**An account** has one list: its saves, plus its shares if the viewer follows it. The page can be opened by handle or DID. The ring around the account's picture has the colour that Popular gives its blocks. The viewer's own page shows what others see and leads to Your saves.
 
 Both show page titles, never another account's saver's title.
 
@@ -200,10 +240,17 @@ The backend holds all OAuth tokens. The browser gets an HTTP-only session cookie
 
 - `@atproto/oauth-client-node` with the localhost development client: `client_id` origin `http://localhost`, redirect to `127.0.0.1`, public client.
 - Open the app at `http://127.0.0.1`, not `localhost`. The callback lands on `127.0.0.1`, and a cookie set on one is not sent to the other.
-- Scopes ([permission spec](https://atproto.com/specs/permission)): `atproto`, `repo:community.lexicon.bookmarks.bookmark?action=create&action=delete` and `repo:com.kipclip.annotation`. The last grants create, update and delete.
+- Scopes ([permission spec](https://atproto.com/specs/permission)): `atproto`, `repo:community.lexicon.bookmarks.bookmark` and `repo:com.kipclip.annotation`. Both grant create, update and delete. Updating a bookmark is only for its tags.
+- For the localhost client the scopes are part of the client's ID, so changing them ends every sign-in at its next token refresh. A sign-in without a scope we need counts as signed out straight away, so people are asked once instead of meeting an error later.
 - State-changing requests must have a matching `Origin` header.
 - Starting a sign-in sets a short-lived cookie that the callback must match, so a link can't sign you in to someone else's account.
 - Sign-ins last 14 days, the atproto spec's limit for public clients. If the account's server ends the session sooner, the browser is signed out too.
+
+### Signing in
+
+There is no separate sign-in page. Pressing "Sign in", or Save while signed out, opens the form over the page they're on. The tabs show only when signed in, since Friends and Your saves mean nothing without an account. Their addresses still work, for a bookmark or a sign-in that has run out: they show the form in place of their contents, with a line on what the page is for and the top of Popular beside it.
+
+Signing in returns to the same page. Someone who pressed Save comes back with that link picked out, but it isn't saved for them, because a save is public and they should press the button themselves. A sign-in that fails returns to the same place and says so. The server keeps the page to return to in a short-lived cookie, and accepts only paths on Airloom itself, so a sign-in can't be used to send someone to another site.
 
 **Write allowlist.** `WRITE_ALLOWLIST` lists the DIDs the server may write to, and defaults to empty. All writes go through one function that checks it. During development it holds only a test account. An account off the list can sign in and look, and the page says why it can't save.
 
@@ -224,16 +271,17 @@ JSON only, all under `/api`. The web app has no other way in, so iOS can use the
 
 | Route | Purpose |
 |---|---|
-| `GET /api/popular` | Popular links. 503 with `index_not_ready` during a rebuild |
+| `GET /api/popular` | Popular links, saying which savers the viewer follows and which links they have saved. `?from=friends` counts only accounts the viewer follows, and needs a sign-in. 503 with `index_not_ready` during a rebuild |
 | `GET /api/feed` | Friends feed, 50 links at a time |
-| `GET /api/saves` | The viewer's saves, newest first, 50 at a time. `?domain=` narrows them |
+| `GET /api/saves` | The viewer's saves, newest first, 50 at a time. `?domain=`, `?url=`, `?tag=` and `?q=`, a search, narrow them |
+| `GET /api/tags` | The tags on the viewer's community saves with counts, the most used first. `?url=` puts those used on its domain ahead |
 | `GET /api/domains/:domain` | The domain's lists, with counts, and which to open given `?list=` |
 | `GET /api/domains/:domain/links` | One list, 50 links at a time: `?list=everyone` or `friends` |
 | `GET /api/accounts/:account` | An account's links by handle or DID, 50 at a time |
-| `POST /api/saves` | Save a link: URL, optional tags, title, description. |
-| `PATCH /api/saves/:rkey` | Edit the saver's title or description |
+| `POST /api/saves` | Save a link: URL, optional tags, title, description, note. |
+| `PATCH /api/saves/:rkey` | Edit the saver's title, description, note or tags. Tags are replaced as a whole |
 | `DELETE /api/saves/:rkey` | Delete a community save and its annotation |
-| `GET /api/me`, `POST /api/login`, `GET /api/oauth/callback`, `POST /api/logout` | Session |
+| `GET /api/me`, `POST /api/login`, `GET /api/oauth/callback`, `POST /api/logout` | Session. `POST /api/login` takes an optional `returnTo` path |
 
 After a successful write, update `index.db` immediately. The same event arriving on the stream is then a no-op.
 
@@ -262,4 +310,3 @@ Stop after each one and show how to verify it.
 Ideas to come back to, undecided:
 
 - Suggest accounts while a handle is typed at sign-in.
-- One box that searches your saves and saves a link. It says when you already saved it, and still lets you.
