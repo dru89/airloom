@@ -51,6 +51,10 @@ The record format a save came from: community or Semble.
 An account that has been let in, and can sign in whenever it likes.
 _Avoid_: User, subscriber
 
+**Hidden**:
+Said of an account, domain or link that whoever runs Strandline keeps off every shared page.
+_Avoid_: Blocked, banned, deleted
+
 **Waiting**:
 Said of an account that has signed in but has no place yet.
 _Avoid_: Pending, invited

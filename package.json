@@ -12,6 +12,8 @@
     "rebuild": "node server/main.ts --rebuild-only",
     "oauth-key": "node server/oauth-key.ts",
     "members": "node --env-file-if-exists=.env server/members-cli.ts",
+    "hide": "node --env-file-if-exists=.env server/hide-cli.ts hide",
+    "unhide": "node --env-file-if-exists=.env server/hide-cli.ts unhide",
     "cli": "node server/cli.ts",
     "lexicons": "lex build --clear --lexicons ./lexicons --out ./shared/lexicons --import-ext .ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p web",

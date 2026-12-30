@@ -69,6 +69,20 @@ The first 50 accounts get in at once. After that people join a queue, and the 10
 | `npm run members remove <handle>` | Signs someone out and keeps them out |
 | `npm run members pause` | Makes everyone new wait. `resume` undoes it |
 
+## Hiding things
+
+Hidden things disappear for everyone from Popular, Friends, and the pages for domains and accounts. The server notices within a minute. Nothing changes in anyone's account, and people still see their own saves.
+
+| Command | What it does |
+|---|---|
+| `npm run hide account <handle> [why]` | Hides everything an account saves or posts |
+| `npm run hide domain <domain> [why]` | Hides every link to a domain and its subdomains |
+| `npm run hide link <url> [why]` | Hides one link |
+| `npm run hide` | Lists what is hidden, and why |
+| `npm run unhide account <handle>` | Shows it again. Works for a domain or link too |
+
+On the server, it is `fly ssh console -C "node server/hide-cli.ts hide ..."`, or `unhide`.
+
 ## Deploying
 
 Strandline runs on [Fly.io](https://fly.io), as `fly.toml` describes. Pushing to `main` deploys it once the checks pass. To set it up from nothing, with [flyctl](https://fly.io/docs/flyctl/install/) installed:

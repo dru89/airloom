@@ -44,7 +44,18 @@ CREATE TABLE admission (
 INSERT INTO admission VALUES (0, NULL);
 `
 
-export const AUTH_LAYOUT: Layout = { first: 1, steps: [VERSION_1, VERSION_2] }
+// What whoever runs the server has hidden. See hidden.ts.
+const VERSION_3 = `
+CREATE TABLE hidden (
+  kind TEXT NOT NULL,                     -- account, domain or link
+  value TEXT NOT NULL,
+  hidden_at TEXT NOT NULL,
+  reason TEXT,
+  PRIMARY KEY (kind, value)
+) STRICT;
+`
+
+export const AUTH_LAYOUT: Layout = { first: 1, steps: [VERSION_1, VERSION_2, VERSION_3] }
 
 export function openAuthDb(path: string, layout = AUTH_LAYOUT): Database.Database {
   const db = new Database(path)
@@ -65,6 +76,14 @@ function copyBeforeUpgrade(db: Database.Database): void {
   rmSync(path, { force: true })
   writeFileSync(path, '', { mode: 0o600 }) // VACUUM INTO accepts an empty file and keeps its permissions
   db.prepare('VACUUM INTO ?').run(path)
+}
+
+/** For a command run while the server is. It must leave sign-ins to the server, whose tokens work once. */
+export function openAuthDbBesideServer(path: string): Database.Database {
+  if (!existsSync(path)) throw new Error(`${path} does not exist yet. Start Strandline first.`)
+  const db = new Database(path)
+  if (versionOf(db) !== latestVersion(AUTH_LAYOUT)) throw new Error(`${path} has another layout. Start this version of Strandline first.`)
+  return db
 }
 
 /** Null if nobody has signed in yet. */

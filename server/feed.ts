@@ -4,6 +4,7 @@ import { COMMENTS_SHOWN, commentFrom } from './comments.ts'
 import { type Db, now } from './db.ts'
 import { FOLLOW } from './circle.ts'
 import { FROM_DOMAIN } from './domain.ts'
+import { NOT_HIDDEN } from './hidden.ts'
 import { POST, sharesSince } from './shares.ts'
 
 export interface LinkFilter {
@@ -19,9 +20,10 @@ export interface LinkFilter {
   shares: boolean
 }
 
-/** What the accounts in a filter did with the links in it. */
+/** What the accounts in a filter did, apart from what is hidden, with the links in it. */
 function activitySql({ followedBy, by, domain, shares }: LinkFilter): string {
   const where = [
+    NOT_HIDDEN,
     followedBy !== undefined && 'did IN (SELECT subject_did FROM follow WHERE follower_did = @followedBy)',
     by !== undefined && 'did = @by',
     domain !== undefined && FROM_DOMAIN,

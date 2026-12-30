@@ -1,16 +1,18 @@
 import { once } from 'node:events'
 import { createAdaptorServer } from '@hono/node-server'
 import { getConnInfo } from '@hono/node-server/conninfo'
+import type { Database } from 'better-sqlite3'
 import { createApp } from './api.ts'
 import { AvatarFetcher } from './avatars.ts'
 import { createAuth, signedInDids } from './auth.ts'
 import { openAuthDb, openAuthDbReadonly } from './auth-db.ts'
 import { rebuild, rebuildReason, refreshIncompleteIdentities, retryFailures } from './backfill.ts'
 import { Circle, readCircle, restartCircle } from './circle.ts'
-import { AUTH_DB, CAN_WRITE_TO, CLIENT_IP_HEADER, INDEX_DB, LISTEN_HOST, ORIGIN, PORT, SESSION_CHECK_MS } from './config.ts'
+import { AUTH_DB, CAN_WRITE_TO, CLIENT_IP_HEADER, HIDDEN_CHECK_MS, INDEX_DB, LISTEN_HOST, ORIGIN, PORT, SESSION_CHECK_MS } from './config.ts'
 import { loadCursor, SAVES_STREAM } from './cursor.ts'
 import { type Db, openIndex } from './db.ts'
 import { guardedFetch } from './guarded-fetch.ts'
+import { applyHidden, HiddenList } from './hidden.ts'
 import { lockFile } from './lock.ts'
 import { notify } from './notify.ts'
 import { PageFetcher } from './pages.ts'
@@ -20,8 +22,8 @@ import { followSaves } from './stream.ts'
 let served: Db | null = null
 const pages = new PageFetcher()
 
-async function serveApp() {
-  const auth = createAuth(openAuthDb(AUTH_DB))
+async function serveApp(authDb: Database) {
+  const auth = createAuth(authDb)
   const circle = new Circle(auth.signedInDids)
   const checkAccounts = () => {
     if (auth.endExpired()) circle.changed()
@@ -47,22 +49,28 @@ async function serveApp() {
   return { server, circle }
 }
 
-async function replaceIndex(old: Db): Promise<Db> {
+/** Every index goes through here, so that nothing hidden is ever served. */
+function serveIndex(db: Db, hidden: HiddenList): Db {
+  applyHidden(db, hidden.list())
+  served = db
+  return db
+}
+
+async function replaceIndex(old: Db, hidden: HiddenList): Promise<Db> {
   served = null
   pages.reset()
   old.close()
-  served = await rebuild()
-  return served
+  return serveIndex(await rebuild(), hidden)
 }
 
 /** Gives an index the stream can resume from, rebuilding this one if needed. */
-async function prepareIndex(db: Db): Promise<Db> {
+async function prepareIndex(db: Db, hidden: HiddenList): Promise<Db> {
   const reason = rebuildReason(db)
   if (reason) {
     console.log(`Rebuilding: ${reason}`)
-    return replaceIndex(db)
+    return replaceIndex(db, hidden)
   }
-  served = db
+  serveIndex(db, hidden)
   await retryFailures(db)
   await refreshIncompleteIdentities(db)
   return db
@@ -70,8 +78,13 @@ async function prepareIndex(db: Db): Promise<Db> {
 
 async function run(): Promise<void> {
   const opened = openIndex(INDEX_DB) // before serving, so that a failed upgrade stops here
-  const { server, circle } = await serveApp()
-  let db = await prepareIndex(opened)
+  const authDb = openAuthDb(AUTH_DB)
+  const hidden = new HiddenList(authDb)
+  const { server, circle } = await serveApp(authDb)
+  setInterval(() => {
+    if (served && applyHidden(served, hidden.list())) console.log('What is hidden has changed')
+  }, HIDDEN_CHECK_MS).unref()
+  let db = await prepareIndex(opened, hidden)
   let rejections = 0
   while (true) {
     const { seq, updated_at } = loadCursor(db, SAVES_STREAM)!
@@ -99,7 +112,7 @@ async function run(): Promise<void> {
     rejections = Date.now() - startedAt < 60_000 ? rejections + 1 : 1
     if (rejections > 1) throw new Error('Jetstream refused a cursor from a fresh rebuild')
     console.log('Rebuilding: Jetstream could not resume from the cursor')
-    db = await replaceIndex(db)
+    db = await replaceIndex(db, hidden)
   }
 }
 

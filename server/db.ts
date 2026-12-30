@@ -181,7 +181,18 @@ SELECT DISTINCT did, 'network.cosmik.card', 'Notes not read yet', strftime('%Y-%
 DELETE FROM circle_read WHERE collection = 'app.bsky.feed.post';
 `
 
-export const INDEX_LAYOUT: Layout = { first: 2, steps: [VERSION_2, VERSION_3, VERSION_4] }
+// A copy of the list in auth.db, and which links it covers. See hidden.ts.
+const VERSION_5 = `
+CREATE TABLE hidden (
+  kind TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (kind, value)
+) STRICT;
+ALTER TABLE link ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX hidden_link ON link (id) WHERE is_hidden = 1;
+`
+
+export const INDEX_LAYOUT: Layout = { first: 2, steps: [VERSION_2, VERSION_3, VERSION_4, VERSION_5] }
 
 /** True for an index from before the first step, which can only be rebuilt. */
 export function isTooOld(db: Db, layout = INDEX_LAYOUT): boolean {
