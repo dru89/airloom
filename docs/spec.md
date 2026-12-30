@@ -187,6 +187,8 @@ For each link, take each account's most recent save in the last 7 days. Each acc
 
 Signed-out visitors all see the same Popular, so the server works it out once and keeps it for 3 minutes. A save made or removed meanwhile shows up after that. Hiding something takes effect as soon as the index has it. An answer still waiting for titles isn't kept, or they would seem stuck. Signed-in people always get a fresh one, as it marks their own saves and shows comments.
 
+When someone signed out opens Popular, its page has the list inside, so the browser doesn't have to ask for it. The page waits at most 0.2 seconds for profile pictures and not at all for titles. If any title is on its way, the page goes out without the list and the browser asks as usual. A page the browser brings up again with Back also asks, since that copy may be old, or from before signing in.
+
 Each link has a column per day in the viewer's time zone, with one block per save, so you can see why it ranks where it does. Seven days back from now begins partway through a day, so there are eight columns, ending with today. A day shows at most 12 blocks, then a count, and people the viewer doesn't follow are left out first. More savers also means a bigger title.
 
 Colour says who saved: yellow for the viewer, green for people they follow, violet for anyone else, which is every block when signed out. Blocks get paler with age, as those saves count for less. A row names only people the viewer follows. Selecting a link shows its description, everyone who saved it and when, and [comments](#comments). That is a panel beside the list on a wide screen, and opens in place on a narrow one.

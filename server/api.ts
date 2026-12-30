@@ -1,4 +1,5 @@
 import { XrpcError } from '@atproto/lex'
+import { readFile } from 'node:fs/promises'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { type Context, Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
@@ -10,12 +11,13 @@ import type {
   AccountResponse, DomainResponse, EditSaveRequest, ErrorResponse, FeedResponse, HealthResponse, Me, NewSaveRequest, PopularResponse, SavesResponse,
   SignInRequest, SignInResponse, SuggestionsResponse, TagsResponse,
 } from '../shared/api.ts'
+import { POPULAR_IN_PAGE } from '../shared/api.ts'
 import { ensureAccount, findAccount, getAccount } from './accounts.ts'
 import { type Auth, NotMemberError, SignInCancelledError, UnknownHandleError } from './auth.ts'
 import type { AvatarFetcher } from './avatars.ts'
 import { refreshIdentity } from './backfill.ts'
 import {
-  API_LIMIT, AVATAR_HOST, BOT_LIMIT, HEALTHY_CURSOR_MS, IS_HOSTED, ORIGIN, POPULAR_KEEP_MS, POPULAR_WINDOW_DAYS, SESSION_DAYS, SIGN_IN_LIMIT, SIGNED_OUT_LIMIT, SIGNED_OUT_TITLES, TITLE_WAIT_MS, WRITE_LIST,
+  API_LIMIT, AVATAR_HOST, AVATAR_WAIT_MS, BOT_LIMIT, HEALTHY_CURSOR_MS, IS_HOSTED, ORIGIN, PAGE_AVATAR_WAIT_MS, POPULAR_KEEP_MS, POPULAR_WINDOW_DAYS, SESSION_DAYS, SIGN_IN_LIMIT, SIGNED_OUT_LIMIT, SIGNED_OUT_TITLES, TITLE_WAIT_MS, WRITE_LIST,
 } from './config.ts'
 import { loadCursor, SAVES_STREAM } from './cursor.ts'
 import type { Db } from './db.ts'
@@ -72,9 +74,11 @@ export interface AppOptions {
   onViewersChanged?: () => void
   allowlist?: WriteList
   lookUpAccount?: typeof refreshIdentity
+  /** The page every address in the app loads. */
+  readPage?: () => Promise<string>
 }
 
-export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onViewersChanged = () => {}, allowlist = WRITE_LIST, lookUpAccount = refreshIdentity }: AppOptions): Hono {
+export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onViewersChanged = () => {}, allowlist = WRITE_LIST, lookUpAccount = refreshIdentity, readPage = () => readFile('./dist/index.html', 'utf8') }: AppOptions): Hono {
   const app = new Hono()
   app.use(
     secureHeaders({
@@ -163,41 +167,35 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
     read: (db: Db) => T,
     linksIn: (list: T) => { id: number; url: string }[],
     mayFetch: () => boolean = always,
+    waitMs = TITLE_WAIT_MS,
   ): Promise<{ list: T; titlesPending: boolean }> {
     const list = read(index())
     if (!pages.request(index(), linksIn(list), mayFetch)) return { list, titlesPending: false }
-    await pages.settled(linksIn(list), TITLE_WAIT_MS)
+    await pages.settled(linksIn(list), waitMs)
     const latest = read(index()) // a rebuild may have begun meanwhile
     return { list: latest, titlesPending: pages.request(index(), linksIn(latest), mayFetch) }
   }
 
-  const picturesOf = async (dids: string[]) => (await avatars?.find(dids)) ?? (() => null)
+  const picturesOf = async (dids: string[], waitMs = AVATAR_WAIT_MS) => (await avatars?.find(dids, waitMs)) ?? (() => null)
 
   let keptPopular: { db: Db; hidden: string; links: RankedLink[]; until: number } | null = null
   /** Popular as every signed-out visitor sees it. Kept for a while, unless titles are on their way or what is hidden changes. */
-  async function signedOutPopular(): Promise<{ list: RankedLink[]; titlesPending: boolean }> {
+  async function signedOutPopular(waitMs?: number): Promise<{ list: RankedLink[]; titlesPending: boolean }> {
     const db = index()
     const hidden = hiddenKey(db) // before reading, in case it changes during the wait for titles
     if (keptPopular?.db === db && keptPopular.hidden === hidden && Date.now() < keptPopular.until) {
       return { list: keptPopular.links, titlesPending: false }
     }
-    const latest = await withTitles((from) => popularLinks(from), (list) => list)
+    const latest = await withTitles((from) => popularLinks(from), (list) => list, always, waitMs)
     if (!latest.titlesPending) keptPopular = { db, hidden, links: latest.list, until: Date.now() + POPULAR_KEEP_MS }
     return latest
   }
 
-  app.get('/api/popular', async (c) => {
-    const from = c.req.query('from') ?? 'everyone'
-    if (from !== 'everyone' && from !== 'friends') throw new ApiError(400, 'invalid_request', 'from must be everyone or friends')
-    const onlyFollowed = from === 'friends'
-    const viewer = onlyFollowed ? requireDid(c) : currentDid(c)
-    const { list: links, titlesPending } = viewer
-      ? await withTitles((db) => popularLinks(db, Date.now(), viewer, { onlyFollowed }), (list) => list)
-      : await signedOutPopular()
-    const avatarOf = await picturesOf(links.flatMap(({ savers }) => savers.map(({ did }) => did)))
-    return c.json<PopularResponse>({
+  async function popularResponse({ list, titlesPending }: { list: RankedLink[]; titlesPending: boolean }, pictureWaitMs?: number): Promise<PopularResponse> {
+    const avatarOf = await picturesOf(list.flatMap(({ savers }) => savers.map(({ did }) => did)), pictureWaitMs)
+    return {
       windowDays: POPULAR_WINDOW_DAYS,
-      links: links.map(({ url, pageTitle, pageDescription, savedByYou, savers }) => ({
+      links: list.map(({ url, pageTitle, pageDescription, savedByYou, savers }) => ({
         url,
         pageTitle,
         pageDescription,
@@ -205,8 +203,32 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
         savers: savers.map((saver) => ({ ...saver, avatarUrl: avatarOf(saver.did) })),
       })),
       titlesPending,
-    })
+    }
+  }
+
+  app.get('/api/popular', async (c) => {
+    const from = c.req.query('from') ?? 'everyone'
+    if (from !== 'everyone' && from !== 'friends') throw new ApiError(400, 'invalid_request', 'from must be everyone or friends')
+    const onlyFollowed = from === 'friends'
+    const viewer = onlyFollowed ? requireDid(c) : currentDid(c)
+    const popular = viewer
+      ? await withTitles((db) => popularLinks(db, Date.now(), viewer, { onlyFollowed }), (list) => list)
+      : await signedOutPopular()
+    return c.json<PopularResponse>(await popularResponse(popular))
   })
+
+  /** Popular's page with its list inside, which saves a signed-out visitor a request. Null if the browser should ask for it. */
+  async function pageWithPopular(c: Context): Promise<string | null> {
+    if (currentDid(c) || !getDb()) return null
+    try {
+      const popular = await signedOutPopular(0)
+      if (popular.titlesPending) return null
+      return putInPage(await readPage(), POPULAR_IN_PAGE, await popularResponse(popular, PAGE_AVATAR_WAIT_MS))
+    } catch (err) {
+      console.warn(`Could not put Popular in its page: ${describe(err)}`)
+      return null
+    }
+  }
 
   app.get('/api/me', async (c) => {
     const did = currentDid(c)
@@ -395,7 +417,10 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
       route,
       async (c, next) => {
         if (isPageView(c.req.raw.headers)) usage.count(counted)
-        await next()
+        const page = route === '/' ? await pageWithPopular(c) : null
+        if (page === null) return next()
+        revalidate('', c)
+        return c.html(page)
       },
       serveStatic({ path: './dist/index.html', onFound: revalidate }),
     )
@@ -413,6 +438,13 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
     return c.json<ErrorResponse>({ error: code, message }, status)
   })
   return app
+}
+
+/** Adds data to a page, for its script to read. Other people wrote some of it, so nothing in it may end the element. */
+function putInPage(html: string, id: string, data: unknown): string {
+  const json = JSON.stringify(data).replaceAll('<', '\\u003c')
+  // A function, because text to insert can have a special meaning, as `$&` does.
+  return html.replace('</body>', () => `<script type="application/json" id="${id}">${json}</script></body>`)
 }
 
 /** The page names the current assets, so an old copy would ask for ones that are gone. */

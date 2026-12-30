@@ -1,5 +1,5 @@
 import { type MouseEvent, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { Me, PopularLink, PopularResponse } from '../shared/api.ts'
+import { type Me, POPULAR_IN_PAGE, type PopularLink, type PopularResponse } from '../shared/api.ts'
 import { hostOf, withoutScheme } from './links.ts'
 import { LinkDetail, LinkPanel } from './LinkPanel.tsx'
 import { AccountName, domainPath } from './names.tsx'
@@ -14,8 +14,18 @@ const NAMES_SHOWN = 2
 
 const pollAfter = ({ titlesPending }: PopularResponse) => (titlesPending ? TITLES_POLL_MS : null)
 
+const inPage = readFromPage()
+
+/** The list that came inside the page, or null. Only a signed-out visitor gets one. */
+function readFromPage(): PopularResponse | null {
+  // Going back can bring up an old copy of the page, perhaps from before signing in.
+  const [navigation] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[]
+  const text = document.getElementById(POPULAR_IN_PAGE)?.textContent
+  return text && navigation?.type !== 'back_forward' ? (JSON.parse(text) as PopularResponse) : null
+}
+
 export function PopularPage({ me, onSignIn }: { me: Me | null; onSignIn: (reason: SignInReason) => void }) {
-  const { data, message, reload } = useGet<PopularResponse>('/api/popular', pollAfter)
+  const { data, message, reload } = useGet<PopularResponse>('/api/popular', pollAfter, inPage)
   const saving = useSaving(me, reload, onSignIn)
   return (
     <main>

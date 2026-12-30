@@ -7,15 +7,20 @@ const REBUILD_POLL_MS = 5_000
 
 /**
  * Loads something, and again after `reload`. `pollAfter` says how long to wait before asking
- * again, or null if what came back is complete.
+ * again, or null if what came back is complete. Something `given` is shown without asking at all.
  */
-function usePolled<T>(load: (signal: AbortSignal) => Promise<T>, pollAfter: (data: T) => number | null) {
-  const [data, setData] = useState<T | null>(null)
+function usePolled<T>(load: (signal: AbortSignal) => Promise<T>, pollAfter: (data: T) => number | null, given: T | null = null) {
+  const [data, setData] = useState(given)
+  const isGiven = useRef(given !== null)
   const [message, setMessage] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
   const waiting = useRef<(() => void)[]>([])
 
   useEffect(() => {
+    if (isGiven.current) {
+      isGiven.current = false
+      return
+    }
     const abort = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     const run = async () => {
@@ -52,8 +57,8 @@ function usePolled<T>(load: (signal: AbortSignal) => Promise<T>, pollAfter: (dat
   return { data, message, reload }
 }
 
-export function useGet<T>(path: string, pollAfter: (data: T) => number | null) {
-  return usePolled(useCallback((signal: AbortSignal) => call<T>('GET', path, undefined, signal), [path]), pollAfter)
+export function useGet<T>(path: string, pollAfter: (data: T) => number | null, given?: T | null) {
+  return usePolled(useCallback((signal: AbortSignal) => call<T>('GET', path, undefined, signal), [path]), pollAfter, given)
 }
 
 /** Loads a list a page at a time. `reload` after a change; `showMore` adds a page. */

@@ -169,6 +169,38 @@ test('signed-out visitors share an answer for a few minutes, until what is hidde
   assert.deepEqual(await read(), [['3', false]])
 })
 
+test('Popular’s page has the list inside, but only signed out and with every title', async () => {
+  const db = openIndex(':memory:')
+  for (const did of [ALICE, BOB]) save(db, did, 'https://example.com/1', 1)
+  const title = '</script><script>alert(1)</script> $& <!--'
+  let finish = () => {}
+  const served = new Promise<void>((resolve) => (finish = resolve))
+  const pages = new PageFetcher(async (url) => {
+    await served
+    return { url, status: 200, headers: new Headers({ 'content-type': 'text/html' }), body: '', bytes: Buffer.from(`<meta property="og:title" content="${title}">`) }
+  })
+  const { auth, usage } = accounts()
+  auth.didFor = (token) => (token ? ALICE : null)
+  let index: Db | null = db
+  const app = createApp({ getDb: () => index, pages, auth, usage, readPage: async () => '<body><div id="root"></div></body>' })
+  const inside = async (path = '/', cookie = '') => {
+    const response = await app.request(ORIGIN + path, { headers: { cookie } })
+    return { response, json: /^<body><div id="root"><\/div><script type="application\/json" id="popular">([^<]*)<\/script><\/body>$/.exec(await response.text())?.[1] }
+  }
+  assert.equal((await inside()).json, undefined, 'a title is on its way')
+  finish()
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  const { response, json } = await inside()
+  assert.equal(response.headers.get('cache-control'), 'no-cache')
+  assert.match(response.headers.get('content-type')!, /^text\/html/)
+  assert.deepEqual(JSON.parse(json!), await (await app.request(`${ORIGIN}/api/popular`)).json())
+  assert.equal(JSON.parse(json!).links[0].pageTitle, title)
+  assert.equal((await inside('/', 'strandline_session=a')).json, undefined)
+  assert.equal((await inside('/privacy')).json, undefined)
+  index = null
+  assert.equal((await inside()).json, undefined)
+})
+
 test('the API says so while the index is being rebuilt', async () => {
   const response = await createApp({ getDb: () => null, pages: new PageFetcher(), ...accounts() }).request(`${ORIGIN}/api/popular`)
   assert.equal(response.status, 503)
