@@ -6,33 +6,33 @@ export function PrivacyPage() {
   return (
     <main className="prose">
       <h1>Privacy and contact</h1>
-      <p className="lead-in">Strandline gathers links that people have saved in public, and shows them in one place. It is a small personal project, with no ads. To reach the person who runs it, write to {contact}.</p>
+      <p className="lead-in">Strandline collects links that people save in public and shows them together. One person runs it as a personal project, without ads. Write to {contact} with any question or request.</p>
 
       <h2>Saves are public</h2>
-      <p>A save, with its title, note, and tags, is a public record in the saver’s own account. Anyone can read it, here or in any other app, signed in or not.</p>
-      <p>That includes saves made with other apps, such as kipclip and Semble, so you can appear here without ever having used Strandline. If you delete a save, in any app, it goes from here too.</p>
+      <p>Each save is a public record in the saver’s own account, along with its title, note, and tags. Anyone can read these records in Strandline or in any other app, without signing in.</p>
+      <p>Strandline also shows saves that people make in other apps, including kipclip and Semble. Your saves may appear here even if you have never used Strandline. When you delete a save in any app, Strandline deletes its copy.</p>
 
-      <h2>Being hidden</h2>
-      <p>If you don’t want your links on Strandline, write to {contact} with your handle. Nobody else will see them here after that. They stay in your own account, and other apps will show them as before.</p>
-      <p>You can also write about a link or a site that shouldn’t be here.</p>
+      <h2>Hiding links</h2>
+      <p>To hide your links, write to {contact} with your handle. After that, nobody else can see your saves, or links you posted, on Strandline. Hiding doesn’t change your own account, and other apps still show your saves.</p>
+      <p>You can also report a link or a site. Strandline may hide it from everyone. Strandline can’t delete other people’s saves, because those records are in their own accounts.</p>
 
       <h2>If you sign in</h2>
-      <p>You enter your password on your account’s own server, and Strandline never sees it. Strandline keeps:</p>
+      <p>You enter your password on your account’s own server. Strandline never receives it. Strandline stores:</p>
       <ul>
-        <li>Permission to add, change, and delete your saves and their notes, and nothing else. It is given up when you sign out everywhere, or 90 days after you last signed in.</li>
-        <li>Who you follow on Bluesky, and the links they posted in the last 30 days, for your Friends page. These go once nobody signed in needs them.</li>
-        <li>Your account’s ID, when you first signed in, and when you got a place. These stay after you sign out. Write to {contact} to have them deleted.</li>
+        <li>Access tokens that let it add, change, and delete your saves and their notes. They don’t allow any other change to your account. Strandline deletes them when you sign out of every browser, or 90 days after your last sign-in.</li>
+        <li>The list of accounts you follow on Bluesky, and the links those accounts posted in the last 30 days. Your Friends page uses both. Strandline deletes them when no signed-in person needs them.</li>
+        <li>Your account’s ID, the time you first signed in, and the time you joined. Strandline keeps these after you sign out. Write to {contact} to have them deleted.</li>
       </ul>
-      <p>Backups are made each day and deleted after 14 days.</p>
+      <p>Strandline makes a backup each day and deletes it after 14 days. Anything deleted from Strandline stays in those backups until then.</p>
 
-      <h2>What isn’t kept</h2>
-      <p>Strandline doesn’t record which pages you look at or which links you open. Its only cookies are for signing in. Your network address is held in memory for up to 10 minutes, to stop anyone overloading the server.</p>
+      <h2>What Strandline doesn’t store</h2>
+      <p>Strandline doesn’t record which pages you view or which links you open. It sets cookies only to sign you in. Your browser remembers your light or dark setting. Strandline holds your IP address in memory for up to 10 minutes, to limit how many requests one visitor can make.</p>
 
-      <h2>Who else is involved</h2>
+      <h2>Other companies</h2>
       <ul>
-        <li>Profile pictures come straight from Bluesky, which can see your network address when they load.</li>
-        <li>What you type in the sign-in form is sent to Bluesky to find matching accounts, without saying who typed it.</li>
-        <li>The server is in the United States, and is run by Fly.io.</li>
+        <li>Your browser loads profile pictures from Bluesky, so Bluesky receives your IP address.</li>
+        <li>Strandline sends what you type in the sign-in form to Bluesky to find matching accounts. It doesn’t tell Bluesky who you are.</li>
+        <li>Fly.io hosts the server in the United States.</li>
       </ul>
     </main>
   )

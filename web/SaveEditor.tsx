@@ -197,9 +197,9 @@ function Editor({ editing: { save, count, allTags, opener, inYourSaves }, canWri
               {save.saverNote && <p className="said">{save.saverNote}</p>}
               <p className="hint">
                 {save.source === 'semble' ? (
-                  <>You saved this on Semble, so that’s where to change it. <a className="text" href={`https://semble.so/url?${new URLSearchParams({ id: save.url })}`}>Open in Semble</a></>
+                  <>You saved this on Semble. <a className="text" href={`https://semble.so/url?${new URLSearchParams({ id: save.url })}`}>Change it there</a>.</>
                 ) : (
-                  <>Strandline isn’t allowed to change this account’s saves. <a className="text" href="/saves">See why</a></>
+                  <>Strandline can’t change this account’s saves yet. <a className="text" href="/saves">See why</a></>
                 )}
               </p>
             </>
@@ -208,7 +208,7 @@ function Editor({ editing: { save, count, allTags, opener, inYourSaves }, canWri
         {message && <p role="alert">{message}</p>}
         {isAsking ? (
           <div role="group" aria-labelledby="remove-question" aria-describedby="remove-words">
-            <p id="remove-words" className="hint">Your {AND.format(words)} will be deleted too.</p>
+            <p id="remove-words" className="hint">This also deletes your {AND.format(words)}.</p>
             {/* Neither button is where "Remove save" was, so pressing that twice removes nothing. */}
             <div className="finish">
               <strong id="remove-question">Remove save?</strong>

@@ -37,7 +37,7 @@ export function DomainPage({ domain, me, onSignIn }: DomainPageProps) {
       <header className="subject">
         <div>
           <h1>{data.domain}</h1>
-          {data.lists.length === 1 && <p>Links from this site that people saved.</p>}
+          {data.lists.length === 1 && <p>Links people saved from this site.</p>}
         </div>
         <a className="pill" href={`https://${data.domain}`}>Open site</a>
       </header>

@@ -31,7 +31,7 @@ export function PopularPage({ me, onSignIn }: { me: Me | null; onSignIn: (reason
       </div>
       {message && <p role="status">{message}</p>}
       {!data && !message && <p role="status">Loading…</p>}
-      {data?.links.length === 0 && <p>No link has been saved by two accounts this week.</p>}
+      {data?.links.length === 0 && <p>No two people have saved the same link this week.</p>}
       {data && data.links.length > 0 && <Links links={data.links} windowDays={data.windowDays} saving={saving} />}
       <SaveEditor saving={saving} />
     </main>
@@ -134,11 +134,12 @@ function sizeOf(savers: number): string {
   return savers >= 5 ? 'large' : savers >= 3 ? 'medium' : 'small'
 }
 
-/** Names only people the viewer knows: "saved by you, @june.example and 4 more". */
+/** Names only people the viewer knows: "saved by you, @june.example, and 4 more". */
 function SavedBy({ link: { savers } }: { link: PopularLink }) {
   const you = savers.some(({ relation }) => relation === 'you')
   const named = savers.filter(({ relation }) => relation === 'followed').slice(0, NAMES_SHOWN)
-  const others = savers.length - named.length - (you ? 1 : 0)
+  const known = named.length + (you ? 1 : 0)
+  const others = savers.length - known
   if (!you && named.length === 0) return <>saved by {savers.length} people</>
   return (
     <>
@@ -147,7 +148,7 @@ function SavedBy({ link: { savers } }: { link: PopularLink }) {
       {named.map((saver, i) => (
         <span key={saver.did}>{(you || i > 0) && ', '}<AccountName account={saver} /></span>
       ))}
-      {others > 0 && ` and ${others} more`}
+      {others > 0 && `${known > 1 ? ',' : ''} and ${others} more`}
     </>
   )
 }
