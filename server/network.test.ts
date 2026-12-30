@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, beforeEach, mock, test, type TestContext } from 'node:test'
 import { WebSocketServer } from 'ws'
-import * as realFetch from './guarded-fetch.ts'
 import type { Db } from './db.ts'
+import type { ByteBudget } from './guarded-fetch.ts'
 
 const ALICE = 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa'
 const BOB = 'did:plc:bbbbbbbbbbbbbbbbbbbbbbbb'
@@ -30,11 +30,16 @@ await new Promise((resolve) => jetstream.once('listening', resolve))
 process.env.INDEX_DB = join(dir, 'index.db')
 process.env.JETSTREAM_URL = `http://127.0.0.1:${(jetstream.address() as AddressInfo).port}`
 process.env.RELAY_URL = RELAY
+// So nothing that reads config.ts may be imported at the top of this file, or a rebuild here would
+// delete the real index.
+const { INDEX_DB, REBUILD_MAX_WAIT_MS } = await import('./config.ts')
+assert.equal(INDEX_DB, process.env.INDEX_DB, 'config.ts was imported too early')
+const realFetch = await import('./guarded-fetch.ts')
 
 /** Handlers by host. Each gets the request URL and returns JSON, or throws. */
 let hosts: Record<string, (url: URL) => unknown>
 let txtRecords: Record<string, string[][]>
-const answer = async (input: string, budget?: realFetch.ByteBudget) => {
+const answer = async (input: string, budget?: ByteBudget) => {
   const url = new URL(input)
   const handler = hosts[url.host]
   if (!handler) throw new Error(`Test network has no ${url.host}`)
@@ -64,7 +69,6 @@ mock.method(console, 'warn', () => {})
 
 const { hasDueFailures, rebuild, rebuildReason, recordFailure, refreshIncompleteIdentities, retryFailures, syncRepo } = await import('./backfill.ts')
 const { Circle, dropOldFollows, FOLLOW, readCircle } = await import('./circle.ts')
-const { REBUILD_MAX_WAIT_MS } = await import('./config.ts')
 const { CIRCLE_STREAM, loadCursor, SAVES_STREAM, saveCursor } = await import('./cursor.ts')
 const { openIndex } = await import('./db.ts')
 const { isDeletedIdentity, resolveIdentity } = await import('./identity.ts')

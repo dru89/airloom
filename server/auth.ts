@@ -1,17 +1,15 @@
 // Everything about who is signed in. Routes ask for the current DID and nothing else, so that
-// hosted client metadata and iOS tokens can be added here alone.
+// iOS tokens can be added here alone.
 import { createHash, randomBytes } from 'node:crypto'
 import { isDidString, isHandleString } from '@atproto/lex'
 import { NodeOAuthClient, OAuthCallbackError, type OAuthSession, requestLocalLock } from '@atproto/oauth-client-node'
-import { buildAtprotoLoopbackClientMetadata } from '@atproto/oauth-types'
 import type { Database } from 'better-sqlite3'
-import { ORIGIN, SESSION_DAYS } from './config.ts'
+import { SESSION_DAYS } from './config.ts'
 import { standardGuardedFetch } from './guarded-fetch.ts'
 import { resolveHandle } from './identity.ts'
-import { ANNOTATION, BOOKMARK } from './records.ts'
+import { clientMetadata, keyset } from './oauth-client.ts'
+import { BOOKMARK } from './records.ts'
 
-/** To create, update and delete records in these two collections, and nothing else. */
-const SCOPE = `atproto repo:${BOOKMARK} repo:${ANNOTATION}`
 const STATE_MAX_AGE_MS = 3_600_000
 
 export class UnknownHandleError extends Error {}
@@ -27,10 +25,8 @@ export type Auth = ReturnType<typeof createAuth>
 export function createAuth(db: Database, options: AuthOptions = {}) {
   const { fetch = standardGuardedFetch, resolveHandle: resolve = resolveHandle } = options
   const client = new NodeOAuthClient({
-    clientMetadata: buildAtprotoLoopbackClientMetadata({
-      scope: SCOPE,
-      redirect_uris: [`${ORIGIN}/api/oauth/callback`],
-    }),
+    clientMetadata,
+    keyset,
     // Hosts named by a DID document or an auth server go through the guarded fetch.
     fetch,
     safeFetch: fetch,
@@ -116,14 +112,16 @@ export function createAuth(db: Database, options: AuthOptions = {}) {
     },
 
     /**
-     * Forgets sign-ins that have run out, and tokens no browser can use any more. Those have ended
-     * too, as both last as long. Returns whether any account is no longer signed in.
+     * Forgets sign-ins that have run out, and tokens no browser can use any more. Returns whether any account is no longer signed in.
      */
     endExpired(): boolean {
       if (finishing > 0) return false // the next check will do
       db.prepare('DELETE FROM browser_session WHERE expires_at <= ?').run(new Date().toISOString())
       return db.prepare('DELETE FROM oauth_session WHERE did NOT IN (SELECT did FROM browser_session)').run().changes > 0
     },
+
+    /** What a hosted server publishes about itself: who it is, and the public half of its key. */
+    published: { metadata: client.clientMetadata, jwks: client.jwks },
 
     /** For server/repo.ts only, which checks the allowlist first. */
     oauthSession: (did: string): Promise<OAuthSession> => client.restore(did),

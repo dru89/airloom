@@ -67,7 +67,7 @@ function Page({ me, onSignIn }: { me: Me | null; onSignIn: (reason: SignInReason
   }
   if (kind === 'saves') {
     if (!me) return null
-    if (me.account) return <SavesPage me={me} did={me.account.did} />
+    if (me.account) return <SavesPage me={me} />
     return <SignInPage title="Your saves" reason="Links you keep, with a note on why. They’re stored in your own account, where anyone can see them." />
   }
   return <main><h1>There is nothing at this address</h1></main>

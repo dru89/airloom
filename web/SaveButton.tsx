@@ -110,7 +110,7 @@ export function SaveButton({ link, saving: { canWrite, askToSignIn, busy, failed
       </button>
     )
   }
-  // Your saves explains how to allow writing.
+  // Your saves explains that this account can't save.
   if (canWrite === false) return <a className="pill save" href="/saves" aria-label={`Save ${title}`}><Ribbon /><span>Save</span></a>
   return (
     <button

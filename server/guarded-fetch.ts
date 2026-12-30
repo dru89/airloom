@@ -2,6 +2,7 @@ import { lookup as dnsLookup, type LookupAddress } from 'node:dns'
 import { isIP, type LookupFunction } from 'node:net'
 import ipaddr from 'ipaddr.js'
 import { Agent, fetch, type RequestInit } from 'undici'
+import { USER_AGENT } from './config.ts'
 
 const MAX_REDIRECTS = 3
 const TIMEOUT_MS = 5_000
@@ -121,7 +122,7 @@ export function createGuardedFetch(options: GuardOptions = {}) {
     for (let redirects = 0; ; redirects++) {
       const response = await request(url, {
         signal,
-        headers: { 'user-agent': 'strandline', ...(contentTypes && { accept: contentTypes.join(', ') }) },
+        headers: { 'user-agent': USER_AGENT, ...(contentTypes && { accept: contentTypes.join(', ') }) },
       })
 
       const location = response.headers.get('location')
