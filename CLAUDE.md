@@ -1,4 +1,4 @@
-# Airloom
+# Strandline
 
 A hack project for learning atproto: save links, see links from people you follow, see popular links. Prefer simple and readable over scalable.
 

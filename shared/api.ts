@@ -47,12 +47,12 @@ export interface Me {
 export interface SignInRequest {
   /** A handle or DID. */
   account: string
-  /** The page of Airloom to come back to, as a path. The front page when left out. */
+  /** The page of Strandline to come back to, as a path. The front page when left out. */
   returnTo?: string
 }
 
 export interface SignInResponse {
-  /** Where to send the browser. It comes back to Airloom afterwards. */
+  /** Where to send the browser. It comes back to Strandline afterwards. */
   url: string
 }
 

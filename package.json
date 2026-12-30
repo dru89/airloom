@@ -1,6 +1,7 @@
 {
-  "name": "airloom",
+  "name": "strandline",
   "private": true,
+  "homepage": "https://strandline.link",
   "type": "module",
   "engines": {
     "node": ">=24"

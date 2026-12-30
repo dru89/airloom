@@ -16,7 +16,7 @@ let dir: string
 let path: string
 let copy: string
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'airloom-'))
+  dir = mkdtempSync(join(tmpdir(), 'strandline-'))
   path = join(dir, 'x.db')
   copy = `${path}.before-upgrade.db`
 })

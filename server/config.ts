@@ -40,7 +40,7 @@ export const PORT = Number(process.env.PORT ?? 3000)
 /** Where the app is opened. Not localhost: a cookie set on one is not sent to the other. */
 export const ORIGIN = `http://${HOST}:${PORT}`
 
-/** Accounts Airloom may write to. Records are public, so this starts empty. */
+/** Accounts Strandline may write to. Records are public, so this starts empty. */
 export const WRITE_ALLOWLIST = parseAllowlist(process.env.WRITE_ALLOWLIST ?? '')
 
 /** The atproto spec's limit for sessions of apps that, like this one, can't prove who they are. */

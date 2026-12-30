@@ -192,10 +192,10 @@ test('signs in, and signs out for good', async () => {
   await alice.signIn('@Alice.example')
   assert.deepEqual(await alice.me(), { did: ALICE, handle: null, canWrite: true, avatarUrl: null })
 
-  const token = alice.cookies.get('airloom_session')!
+  const token = alice.cookies.get('strandline_session')!
   assert.ok(!JSON.stringify(authDb.prepare('SELECT * FROM browser_session').all()).includes(token), 'the token is stored hashed')
   assert.equal((await alice.send('POST', '/api/logout')).status, 204)
-  alice.cookies.set('airloom_session', token)
+  alice.cookies.set('strandline_session', token)
   assert.equal(await alice.me(), null)
   assert.equal(authDb.prepare('SELECT count(*) FROM oauth_session').pluck().get(), 0)
 })

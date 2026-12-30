@@ -17,7 +17,7 @@ const OLDEST_SEQ = 100
 const NEWEST_SEQ = 500
 const CREATED = '2026-12-01T10:00:00.000Z'
 
-const dir = mkdtempSync(join(tmpdir(), 'airloom-test-'))
+const dir = mkdtempSync(join(tmpdir(), 'strandline-test-'))
 const jetstream = new WebSocketServer({
   port: 0,
   host: '127.0.0.1',

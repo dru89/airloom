@@ -1,10 +1,10 @@
-# Airloom v1 spec
+# Strandline v1 spec
 
 Status: draft for review. Terms are defined in [GLOSSARY.md](../GLOSSARY.md).
 
 ## Goal
 
-Learn what atproto makes possible by building a small del.icio.us-style app. One person runs it on localhost. It has three features: save links, see links from people you follow on Bluesky, and see which links are popular.
+Learn what atproto makes possible by building a small del.icio.us-style app. One person runs it on localhost. We own `strandline.link` for when it is hosted, which needs a public OAuth client whose ID is an address on that domain. It has three features: save links, see links from people you follow on Bluesky, and see which links are popular.
 
 Out of scope for v1: private saves, Spaces, Atmosphere Groups, article text extraction, offline reading, deployment and the iOS app. The design keeps room for private saves and iOS where noted.
 
@@ -37,7 +37,7 @@ Install the schemas from their publishers with `@atproto/lex`, and commit the re
 
 ### Community bookmark
 
-The key is a TID. `subject` (URI) and `createdAt` are required, `tags` is optional, and there is no title. Airloom writes exactly these fields. Other apps have added extra fields such as `title` and `$enriched`; Airloom ignores them.
+The key is a TID. `subject` (URI) and `createdAt` are required, `tags` is optional, and there is no title. Strandline writes exactly these fields. Other apps have added extra fields such as `title` and `$enriched`; Strandline ignores them.
 
 ### Annotation, and how it joins to a bookmark
 
@@ -171,7 +171,7 @@ What people say about a link comes from three places: the `note` on a kipclip an
 
 - **Show comments only from the viewer and accounts they follow**, on every page. Otherwise anyone could put words on a popular link by saving it. Signed-out viewers see none.
 - A post's text leaves out a link that stands alone, on its own line or after a finished sentence, because the feed shows the link already. A link inside a sentence stays, or the sentence would have a hole in it.
-- Airloom writes comments to the annotation's `note`, which kipclip defines as the user's own.
+- Strandline writes comments to the annotation's `note`, which kipclip defines as the user's own.
 - **Never show an annotation's `description` as a comment.** Apps often copy the page's description there. On 2026-12-29, 61 of the 96 we could compare were the same as the page's.
 - Leave out a comment that only repeats the page title, and the text automations write on every save. That was at least 329 of 527 kipclip notes on the same day.
 
@@ -199,7 +199,7 @@ Removing asks again if the save has a note, title or tags, since those go too. P
 
 Newest first, from both sources. An account can save the same link again, and each save stands alone: the page may have changed, and a fresh save returns it to the top. Popular still counts the account once, at its latest save. The grouping of URLs is too rough a guess to refuse a write over.
 
-Airloom only reads Semble cards, since they also belong to Semble collections. Each one links to its page on Semble, where it can be managed.
+Strandline only reads Semble cards, since they also belong to Semble collections. Each one links to its page on Semble, where it can be managed.
 
 One box both searches and saves. Words narrow the list to saves that contain all of them, in the title, address, note, description or tags. A web address shows whether the viewer already saved it, and offers to save it either way. An address without `https://` counts only if it has a path or starts with `www.`, since something like "node.js" is more likely a search.
 
@@ -250,7 +250,7 @@ The backend holds all OAuth tokens. The browser gets an HTTP-only session cookie
 
 There is no separate sign-in page. Pressing "Sign in", or Save while signed out, opens the form over the page they're on. The tabs show only when signed in, since Friends and Your saves mean nothing without an account. Their addresses still work, for a bookmark or a sign-in that has run out: they show the form in place of their contents, with a line on what the page is for and the top of Popular beside it.
 
-Signing in returns to the same page. Someone who pressed Save comes back with that link picked out, but it isn't saved for them, because a save is public and they should press the button themselves. A sign-in that fails returns to the same place and says so. The server keeps the page to return to in a short-lived cookie, and accepts only paths on Airloom itself, so a sign-in can't be used to send someone to another site.
+Signing in returns to the same page. Someone who pressed Save comes back with that link picked out, but it isn't saved for them, because a save is public and they should press the button themselves. A sign-in that fails returns to the same place and says so. The server keeps the page to return to in a short-lived cookie, and accepts only paths on Strandline itself, so a sign-in can't be used to send someone to another site.
 
 **Write allowlist.** `WRITE_ALLOWLIST` lists the DIDs the server may write to, and defaults to empty. All writes go through one function that checks it. During development it holds only a test account. An account off the list can sign in and look, and the page says why it can't save.
 

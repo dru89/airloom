@@ -1,4 +1,4 @@
-# Airloom
+# Strandline
 
 A social link-saving app on atproto. It combines links people deliberately saved with links they posted on Bluesky.
 

@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { lockFile } from './lock.ts'
 
 test('refuses an index another process is using, and takes over from a dead one', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'airloom-lock-'))
+  const dir = mkdtempSync(join(tmpdir(), 'strandline-lock-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const path = join(dir, 'index.db')
 

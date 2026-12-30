@@ -25,7 +25,7 @@ export function migrate(db: Database, layout: Layout): void {
   const latest = latestVersion(layout)
   if (version === latest) return
   if (version > latest) {
-    throw new Error(`${db.name} was written by a newer version of Airloom (layout ${version}, and this one knows ${latest}). Switch back to that version.`)
+    throw new Error(`${db.name} was written by a newer version of Strandline (layout ${version}, and this one knows ${latest}). Switch back to that version.`)
   }
   // Otherwise dropping a table to rebuild it would fail wherever rows refer to it. Can't be set in a transaction.
   db.pragma('foreign_keys = OFF')

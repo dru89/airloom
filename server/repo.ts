@@ -6,7 +6,7 @@ export class WriteNotAllowedError extends Error {}
 
 /**
  * Opens an account's repo for writing. Every write goes through here, because records are real
- * and public even when Airloom runs on localhost.
+ * and public even when Strandline runs on localhost.
  */
 export async function openRepo(auth: Auth, did: string, allowlist = WRITE_ALLOWLIST): Promise<Client> {
   if (!allowlist.has(did)) throw new WriteNotAllowedError(`${did} is not in WRITE_ALLOWLIST`)

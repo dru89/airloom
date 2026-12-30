@@ -1,8 +1,10 @@
-# Airloom
+# Strandline
 
 Social link saving on [atproto](https://atproto.com). Save links to your own repo, see links from people you follow on Bluesky, and see what's popular across the network.
 
-**Status: all four v1 milestones are built.** Airloom collects saves from the network, shows the week's popular links, lets you sign in to save, edit and delete your own, and shows links saved or shared by the accounts you follow. Selecting a domain or an account shows the links from it. The design is in [docs/spec.md](docs/spec.md) and the terms are in [GLOSSARY.md](GLOSSARY.md).
+A strandline is the shifting band of things left along a shore at high water. The app's domain is `strandline.link`, though for now it only runs on your own machine.
+
+**Status: all four v1 milestones are built.** Strandline collects saves from the network, shows the week's popular links, lets you sign in to save, edit and delete your own, and shows links saved or shared by the accounts you follow. Selecting a domain or an account shows the links from it. The design is in [docs/spec.md](docs/spec.md) and the terms are in [GLOSSARY.md](GLOSSARY.md).
 
 ## Setup
 
@@ -31,7 +33,7 @@ Set `INDEX_DB` to use another file, or `PORT` for another port. After changing t
 
 ## Saving links
 
-Saving a link writes a real, public record, even when Airloom runs on localhost, so use an atproto account made for testing. A second Bluesky account works. The server writes only to accounts you list:
+Saving a link writes a real, public record, even when Strandline runs on localhost, so use an atproto account made for testing. A second Bluesky account works. The server writes only to accounts you list:
 
     cp .env.example .env
 

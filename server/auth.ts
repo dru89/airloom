@@ -85,7 +85,7 @@ export function createAuth(db: Database, options: AuthOptions = {}) {
 
     /**
      * The signed-in account, or null. Also null once its OAuth session has ended, or if that began
-     * before Airloom asked to update saves, since the account's server would refuse to renew it.
+     * before Strandline asked to update saves, since the account's server would refuse to renew it.
      */
     didFor(token: string | undefined): string | null {
       if (!token) return null
