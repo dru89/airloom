@@ -112,3 +112,14 @@ test('the health check fails once the stream has stopped, whatever name it is as
   assert.deepEqual(await check(), [200, 'rebuilding'])
   served = db
 })
+
+test('refuses the API to bots that give their name, but not pages or the health check', async () => {
+  const ask = (path: string, agent: string) => app.request(ORIGIN + path, { headers: { 'user-agent': agent } })
+  const crawler = 'Mozilla/5.0 (compatible; ExaSearchBot/1.0; +https://crawler.exa.ai/)'
+  assert.equal((await ask('/api/popular', crawler)).status, 403)
+  assert.equal((await ask('/api/popular', 'Mozilla/5.0 (iPhone; CPU iPhone OS 20_0 like Mac OS X) Safari/605.1.15')).status, 200)
+  assert.equal((await ask('/api/popular', 'Mozilla/5.0 (Linux; Android 15; CUBOT KINGKONG) Chrome/150.0 Mobile')).status, 200)
+  assert.notEqual((await ask('/domain/example.com', crawler)).status, 403)
+  saveCursor(db, SAVES_STREAM, 1)
+  assert.equal((await ask('/api/health', 'Mozilla/5.0+(compatible; UptimeRobot/2.0)')).status, 200)
+})

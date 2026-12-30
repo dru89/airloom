@@ -166,7 +166,7 @@ Fetch page titles lazily, for links that are about to be displayed. Backfill bri
 
 - Use the page's `og:title`, then its `<title>`. The first usually leaves out the site's name.
 - The API waits up to a second for missing titles, so that most lists arrive complete and titles rarely change on screen. After that it answers with what it has and sets `titlesPending`, so a slow page never holds up the list. The client asks again until that is false. Fetching 24 pages at once, but only 8 from any one site, about 80–90% of the titles in a list from many sites arrived within the second when measured. With 8 in all it was under half. A page for one slow site still fills in as you watch.
-- Signed-out visitors can set off 100 fetches every 10 minutes between them, apart from those for Popular. After that they see the URL. On 2026-12-30, hours after launch, a crawler opened every domain page and set off 10,000 in an hour. That used up the machine's CPU, and had us crawling other sites on its behalf. `robots.txt` also asks crawlers to leave out domain and account pages.
+- Signed-out visitors can set off 100 fetches every 10 minutes between them, apart from those for Popular. After that they see the URL. On 2026-12-30, hours after launch, a crawler opened every domain page and set off 10,000 in an hour. That used up the machine's CPU, and had us crawling other sites on its behalf. `robots.txt` also asks crawlers to leave out domain and account pages, and the API refuses any that give their name, since this one had 25 addresses and stayed under every limit. Pages still load for them, as link previews need those.
 - Use only pages that answer 200, since error and bot-check pages have titles of their own. Leave a failed page alone for a day.
 
 ## Comments
