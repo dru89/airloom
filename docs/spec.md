@@ -195,7 +195,7 @@ The page follows the system's light or dark setting unless the viewer picks one 
 
 Tags other people use aren't suggested, because too few agree. On 2026-12-29, two or more accounts had put the same tag on only 5 of 168 popular links. By domain it was better, at 682 of 4,092 links saved that week, but mostly with broad tags such as `atproto` for github.com. If that changes, suggest only tags that several accounts agree on, as anyone can tag a link with anything.
 
-Removing asks again if the save has a note, title or tags, since those go too. Pressing outside the editor closes it unless something was changed. If the viewer saved the link more than once, it opens the latest community save and says how many there are. A link saved only on Semble shows its note and leads to Semble.
+Removing asks first if the save has a note, title or tags, and names them, since saving the link again wouldn't bring them back. The question takes the place of the editor's buttons, at the same size so that nothing moves, and the rest fades. Its own buttons are away from where "Remove save" was, so a double press removes nothing. Escape goes back to editing. Pressing outside the editor closes it unless something was changed. If the viewer saved the link more than once, it opens the latest community save and says how many there are. A link saved only on Semble shows its note and leads to Semble.
 
 ## The viewer's saves
 

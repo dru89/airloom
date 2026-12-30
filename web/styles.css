@@ -15,6 +15,8 @@
   --you: #f6c22f;
   --on-you: #18211e;
   --raised: light-dark(#ffffff, #2a3430);
+  --danger: light-dark(#b42318, #ff6b5c);
+  --on-danger: light-dark(#ffffff, #18211e);
   --shade: light-dark(rgb(10 16 14 / .6), rgb(0 0 0 / .75));
 }
 
@@ -273,6 +275,13 @@ dialog.sign-in:has(.handle li) { overflow: visible; } /* the list may hang below
 .finish { display: flex; gap: 1rem; align-items: center; justify-content: space-between; margin-top: 1.25rem; }
 .finish .text { padding: .5rem 0; color: var(--muted); font-size: .875rem; text-align: left; }
 .finish .text:hover { color: var(--ink); }
+.fields { transition: opacity .12s; }
+.fields[inert] { opacity: .35; }
+.editor form > [role=group] { margin-top: 0; }
+.finish strong { margin-right: auto; user-select: none; color: var(--danger); font-size: .875rem; }
+.finish .pill { flex: none; }
+.finish .pill + .pill { margin-left: -.5rem; }
+.finish .danger { border-color: var(--danger); background: var(--danger); color: var(--on-danger); }
 .finish .primary { min-width: 6rem; margin-left: auto; border-color: var(--ink); background: var(--ink); color: var(--raised); }
 
 /* The selected link */
