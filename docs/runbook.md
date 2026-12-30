@@ -74,7 +74,7 @@ A few unreadable accounts are normal. They are tried again on their own.
 
 ## When UptimeRobot says it is down
 
-It checks every five minutes, so a deploy sometimes sets it off. Wait for the next check if one just ran.
+It checks every five minutes, and a deploy can set it off if the two coincide. Wait for the next check if one just ran.
 
 1. Look at `https://strandline.link/api/health`. If it answers `stream_stopped`, pages still work but new saves aren't arriving.
 2. Run `fly status -a strandline` and `fly logs -a strandline`.

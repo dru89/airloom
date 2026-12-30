@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+    # The checks already ran on the pull request, and a deploy is a short outage for nothing.
+    paths-ignore: ['**/*.md']
 
 permissions:
   contents: read
