@@ -4,7 +4,7 @@ import { setAccountStatus } from './accounts.ts'
 import { createApp } from './api.ts'
 import { createAuth } from './auth.ts'
 import { openAuthDb } from './auth-db.ts'
-import { ORIGIN } from './config.ts'
+import { ORIGIN, SIGNED_OUT_TITLES } from './config.ts'
 import { type Db, openIndex } from './db.ts'
 import { PageFetcher } from './pages.ts'
 import { popularLinks } from './popular.ts'
@@ -114,6 +114,26 @@ test('a title that arrives quickly is in the first answer', async () => {
   const response = await createApp({ getDb: () => db, pages, ...accounts() }).request(`${ORIGIN}/api/popular`)
   const { links, titlesPending } = await response.json()
   assert.deepEqual([links[0].pageTitle, titlesPending], ['Quick', false])
+})
+
+test('signed-out visitors can only have so many titles fetched, and are not told to wait for more', async () => {
+  const db = openIndex(':memory:')
+  for (let i = 0; i < SIGNED_OUT_TITLES.max + 100; i++) {
+    putRecord(db, { did: 'did:plc:a', collection: BOOKMARK, rkey: `x${i}` }, { subject: `https://site${i % 4}.example/${i}`, createdAt: '2026-01-01T00:00:00Z' })
+  }
+  for (const did of ['did:plc:a', 'did:plc:b']) putRecord(db, { did, collection: BOOKMARK, rkey: 'p' }, { subject: 'https://popular.example/', createdAt: new Date().toISOString() })
+  let fetches = 0
+  const pages = new PageFetcher(async (url) => {
+    fetches++
+    return { url, status: 200, headers: new Headers({ 'content-type': 'text/html' }), body: '', bytes: Buffer.from('<title>A page</title>') }
+  })
+  const app = createApp({ getDb: () => db, pages, ...accounts() })
+  const read = async (path: string) => (await app.request(ORIGIN + path)).json()
+  for (let i = 0; i < 4; i++) assert.equal((await read(`/api/domains/site${i}.example/links`)).links.length, 50)
+  assert.equal(fetches, SIGNED_OUT_TITLES.max)
+  const { links, titlesPending } = await read('/api/domains/site3.example/links')
+  assert.deepEqual([links[0].pageTitle, titlesPending], [null, false])
+  assert.equal((await read('/api/popular')).links[0].pageTitle, 'A page', 'Popular always gets its titles')
 })
 
 test('the API says so while the index is being rebuilt', async () => {

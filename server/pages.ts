@@ -84,8 +84,8 @@ export class PageFetcher {
     this.#fetch = fetch
   }
 
-  /** Starts fetching whichever of these links need it. True if any are still on their way. */
-  request(db: Db, links: { id: number; url: string }[]): boolean {
+  /** Starts fetching whichever of these links need it and `mayFetch` allows. True if any are still on their way. */
+  request(db: Db, links: { id: number; url: string }[], mayFetch = () => true): boolean {
     const retryBefore = new Date(Date.now() - PAGE_RETRY_HOURS * 3_600_000).toISOString()
     const needsFetch = db
       .prepare<[number, string], number>(
@@ -95,6 +95,7 @@ export class PageFetcher {
     let pending = false
     for (const { id, url } of links) {
       if (!needsFetch.get(id, retryBefore)) continue
+      if (!this.#wanted.has(id) && !mayFetch()) continue
       pending = true
       if (this.#wanted.has(id)) continue
       this.#wanted.add(id)

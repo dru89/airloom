@@ -15,7 +15,7 @@ import { type Auth, NotMemberError, SignInCancelledError, UnknownHandleError } f
 import type { AvatarFetcher } from './avatars.ts'
 import { refreshIdentity } from './backfill.ts'
 import {
-  API_LIMIT, AVATAR_HOST, HEALTHY_CURSOR_MS, IS_HOSTED, ORIGIN, POPULAR_WINDOW_DAYS, SESSION_DAYS, SIGN_IN_LIMIT, TITLE_WAIT_MS, WRITE_LIST,
+  API_LIMIT, AVATAR_HOST, HEALTHY_CURSOR_MS, IS_HOSTED, ORIGIN, POPULAR_WINDOW_DAYS, SESSION_DAYS, SIGN_IN_LIMIT, SIGNED_OUT_LIMIT, SIGNED_OUT_TITLES, TITLE_WAIT_MS, WRITE_LIST,
 } from './config.ts'
 import { loadCursor, SAVES_STREAM } from './cursor.ts'
 import type { Db } from './db.ts'
@@ -116,7 +116,8 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
       await next()
     }
   }
-  app.use('/api/*', limitedTo(API_LIMIT))
+  const [signedInLimit, signedOutLimit] = [limitedTo(API_LIMIT), limitedTo(SIGNED_OUT_LIMIT)]
+  app.use('/api/*', (c, next) => (currentDid(c) ? signedInLimit : signedOutLimit)(c, next))
   app.use('/api/*', async (c, next) => {
     // Other sites can make a browser send requests here, but can't hide where they came from.
     if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header('origin') !== ORIGIN) {
@@ -143,13 +144,22 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
     return did
   }
 
-  /** Reads a list, giving titles it lacks a moment to arrive. */
-  async function withTitles<T>(read: (db: Db) => T, linksIn: (list: T) => { id: number; url: string }[]): Promise<{ list: T; titlesPending: boolean }> {
+  const signedOutTitles = new RateLimit(SIGNED_OUT_TITLES.max, SIGNED_OUT_TITLES.windowMs)
+  const always = () => true
+  /** Anyone can open any number of pages, and each can name 50 sites we haven't read. */
+  const mayFetchFor = (viewer: string | null) => (viewer ? always : () => signedOutTitles.take('everyone') === null)
+
+  /** Reads a list, giving titles it lacks a moment to arrive. Those that `mayFetch` refuses stay missing. */
+  async function withTitles<T>(
+    read: (db: Db) => T,
+    linksIn: (list: T) => { id: number; url: string }[],
+    mayFetch: () => boolean = always,
+  ): Promise<{ list: T; titlesPending: boolean }> {
     const list = read(index())
-    if (!pages.request(index(), linksIn(list))) return { list, titlesPending: false }
+    if (!pages.request(index(), linksIn(list), mayFetch)) return { list, titlesPending: false }
     await pages.settled(linksIn(list), TITLE_WAIT_MS)
     const latest = read(index()) // a rebuild may have begun meanwhile
-    return { list: latest, titlesPending: pages.request(index(), linksIn(latest)) }
+    return { list: latest, titlesPending: pages.request(index(), linksIn(latest), mayFetch) }
   }
 
   const picturesOf = async (dids: string[]) => (await avatars?.find(dids)) ?? (() => null)
@@ -231,8 +241,8 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
     return c.body(null, 204)
   })
 
-  async function feedResponse(read: (db: Db) => FeedPage, reading: (db: Db) => FeedResponse['reading']): Promise<FeedResponse> {
-    const { list, titlesPending } = await withTitles(read, ({ links }) => links)
+  async function feedResponse(viewer: string | null, read: (db: Db) => FeedPage, reading: (db: Db) => FeedResponse['reading']): Promise<FeedResponse> {
+    const { list, titlesPending } = await withTitles(read, ({ links }) => links, mayFetchFor(viewer))
     const avatarOf = await picturesOf(list.links.flatMap(({ activity }) => activity.map(({ did }) => did)))
     return {
       links: list.links.map(({ url, pageTitle, savedByYou, activity, more }) => ({
@@ -250,14 +260,14 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
 
   app.get('/api/feed', async (c) => {
     const did = requireDid(c)
-    return c.json<FeedResponse>(await feedResponse((db) => friendsFeed(db, did, c.req.query('cursor')), (db) => readingProgress(db, did)))
+    return c.json<FeedResponse>(await feedResponse(did, (db) => friendsFeed(db, did, c.req.query('cursor')), (db) => readingProgress(db, did)))
   })
 
   app.get('/api/feed/more', async (c) => {
     const viewer = requireDid(c)
     const [did, after] = [c.req.query('account'), c.req.query('after')]
     if (!did || !after) throw new ApiError(400, 'invalid_request', 'account and after are required')
-    return c.json<FeedResponse>(await feedResponse((db) => foldedLinks(db, viewer, { did, after }, c.req.query('cursor')), () => null))
+    return c.json<FeedResponse>(await feedResponse(viewer, (db) => foldedLinks(db, viewer, { did, after }, c.req.query('cursor')), () => null))
   })
 
   app.get('/api/domains/:domain', (c) => {
@@ -281,11 +291,11 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
     if (list === 'friends') {
       const did = requireDid(c)
       const read = (db: Db) => listLinks(db, { domain, followedBy: did, viewer: did, shares: true }, cursor)
-      return c.json<FeedResponse>(await feedResponse(read, (db) => readingProgress(db, did)))
+      return c.json<FeedResponse>(await feedResponse(did, read, (db) => readingProgress(db, did)))
     }
     if (list !== 'everyone') throw new ApiError(400, 'invalid_request', 'list must be everyone or friends')
-    const viewer = currentDid(c) ?? undefined
-    return c.json<FeedResponse>(await feedResponse((db) => listLinks(db, { domain, viewer, shares: false }, cursor), () => null))
+    const viewer = currentDid(c)
+    return c.json<FeedResponse>(await feedResponse(viewer, (db) => listLinks(db, { domain, viewer: viewer ?? undefined, shares: false }, cursor), () => null))
   })
 
   app.get('/api/accounts/:account', async (c) => {
@@ -300,7 +310,7 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
     return c.json<AccountResponse>({
       account: { did, handle, relation, avatarUrl: (await picturesOf([did]))(did) },
       includesShares,
-      ...(await feedResponse(read, (latest) => (includesShares ? readingProgress(latest, viewer) : null))),
+      ...(await feedResponse(viewer, read, (latest) => (includesShares ? readingProgress(latest, viewer) : null))),
     })
   })
 

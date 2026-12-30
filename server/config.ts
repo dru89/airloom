@@ -90,6 +90,13 @@ export const HIDDEN_CHECK_MS = 30_000
 
 /** Requests to the API from one visitor. A page waiting for titles asks 40 times a minute. */
 export const API_LIMIT = { max: 600, windowMs: 60_000 }
+/** The same for a visitor who isn't signed in, which is what crawlers are. */
+export const SIGNED_OUT_LIMIT = { max: 120, windowMs: 60_000 }
+/**
+ * How many titles all signed-out visitors together can have fetched from other sites, outside
+ * Popular. On 2026-12-30 a crawler reading every domain page set off 10,000 in an hour.
+ */
+export const SIGNED_OUT_TITLES = { max: 100, windowMs: 600_000 }
 /** Each sign-in started makes several requests to other servers. */
 export const SIGN_IN_LIMIT = { max: 20, windowMs: 600_000 }
 

@@ -166,6 +166,7 @@ Fetch page titles lazily, for links that are about to be displayed. Backfill bri
 
 - Use the page's `og:title`, then its `<title>`. The first usually leaves out the site's name.
 - The API waits up to a second for missing titles, so that most lists arrive complete and titles rarely change on screen. After that it answers with what it has and sets `titlesPending`, so a slow page never holds up the list. The client asks again until that is false. Fetching 24 pages at once, but only 8 from any one site, about 80–90% of the titles in a list from many sites arrived within the second when measured. With 8 in all it was under half. A page for one slow site still fills in as you watch.
+- Signed-out visitors can set off 100 fetches every 10 minutes between them, apart from those for Popular. After that they see the URL. On 2026-12-30, hours after launch, a crawler opened every domain page and set off 10,000 in an hour. That used up the machine's CPU, and had us crawling other sites on its behalf. `robots.txt` also asks crawlers to leave out domain and account pages.
 - Use only pages that answer 200, since error and bot-check pages have titles of their own. Leave a failed page alone for a day.
 
 ## Comments
@@ -248,7 +249,7 @@ The backend holds all OAuth tokens. The browser gets an HTTP-only session cookie
 - State-changing requests must have a matching `Origin` header.
 - Starting a sign-in sets a short-lived cookie that the callback must match, so a link can't sign you in to someone else's account.
 - Sign-ins last 14 days on localhost, the atproto spec's limit for public clients, and 90 hosted. A hosted client has no limit, but we read the follows of everyone signed in, so people who left shouldn't count for ever. If the account's server ends the session sooner, the browser is signed out too. Once a sign-in has run out in every browser, its tokens are deleted and its follows are no longer read.
-- One address can make 600 API requests a minute and start 20 sign-ins in 10 minutes. After that the answer is 429 with `Retry-After`. The addresses in one IPv6 /64 count as one. Counts are kept in memory. Behind a proxy, `CLIENT_IP_HEADER` names the header with the visitor's address.
+- One address can make 600 API requests a minute, or 120 when signed out, and start 20 sign-ins in 10 minutes. After that the answer is 429 with `Retry-After`. The addresses in one IPv6 /64 count as one. Counts are kept in memory. Behind a proxy, `CLIENT_IP_HEADER` names the header with the visitor's address.
 
 ### Signing in
 
