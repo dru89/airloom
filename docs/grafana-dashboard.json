@@ -17,8 +17,8 @@
   "editable": true,
   "graphTooltip": 1,
   "time": {
-    "from": "now-13d/d",
-    "to": "now/d"
+    "from": "now-24h",
+    "to": "now"
   },
   "refresh": "",
   "panels": [
@@ -286,9 +286,9 @@
     },
     {
       "id": 6,
-      "type": "timeseries",
+      "type": "barchart",
       "title": "Page views each day",
-      "description": "Days are in UTC. Known bots are left out. `npm run usage` has older days.",
+      "description": "The last two weeks, whatever range is chosen. Days are in UTC. Known bots are left out. `npm run usage` has older days.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -318,15 +318,8 @@
           "min": 0,
           "decimals": 0,
           "custom": {
-            "drawStyle": "bars",
-            "stacking": {
-              "mode": "normal",
-              "group": "A"
-            },
             "fillOpacity": 85,
-            "lineWidth": 1,
-            "barAlignment": 1,
-            "barWidthFactor": 0.7
+            "lineWidth": 1
           }
         },
         "overrides": [
@@ -443,10 +436,30 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:MMM D"
+              }
+            ]
           }
         ]
       },
       "options": {
+        "xField": "Time",
+        "stacking": "normal",
+        "orientation": "vertical",
+        "barWidth": 0.7,
+        "groupWidth": 0.7,
+        "showValue": "never",
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 60,
         "legend": {
           "showLegend": true,
           "displayMode": "table",
@@ -467,7 +480,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(increase(strandline_page_views_total{app=\"strandline\",page=\"popular\"}[1d] offset -25h))",
+          "expr": "sum(increase(strandline_page_views_total{app=\"strandline\",page=\"popular\"}[1d] offset -25h)) or vector(0)",
           "legendFormat": "popular",
           "range": true,
           "instant": false
@@ -478,7 +491,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(increase(strandline_page_views_total{app=\"strandline\",page=\"saves\"}[1d] offset -25h))",
+          "expr": "sum(increase(strandline_page_views_total{app=\"strandline\",page=\"saves\"}[1d] offset -25h)) or vector(0)",
           "legendFormat": "saves",
           "range": true,
           "instant": false
@@ -489,7 +502,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(increase(strandline_page_views_total{app=\"strandline\",page=\"friends\"}[1d] offset -25h))",
+          "expr": "sum(increase(strandline_page_views_total{app=\"strandline\",page=\"friends\"}[1d] offset -25h)) or vector(0)",
           "legendFormat": "friends",
           "range": true,
           "instant": false
@@ -500,7 +513,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(increase(strandline_page_views_total{app=\"strandline\",page=\"domain\"}[1d] offset -25h))",
+          "expr": "sum(increase(strandline_page_views_total{app=\"strandline\",page=\"domain\"}[1d] offset -25h)) or vector(0)",
           "legendFormat": "domain",
           "range": true,
           "instant": false
@@ -511,7 +524,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(increase(strandline_page_views_total{app=\"strandline\",page=\"account\"}[1d] offset -25h))",
+          "expr": "sum(increase(strandline_page_views_total{app=\"strandline\",page=\"account\"}[1d] offset -25h)) or vector(0)",
           "legendFormat": "account",
           "range": true,
           "instant": false
@@ -522,19 +535,30 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(increase(strandline_page_views_total{app=\"strandline\",page=\"privacy\"}[1d] offset -25h))",
+          "expr": "sum(increase(strandline_page_views_total{app=\"strandline\",page=\"privacy\"}[1d] offset -25h)) or vector(0)",
           "legendFormat": "privacy",
           "range": true,
           "instant": false
         }
       ],
-      "interval": "1d"
+      "interval": "1d",
+      "timeFrom": "13d",
+      "hideTimeOverride": true,
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "Time",
+            "mode": "outer"
+          }
+        }
+      ]
     },
     {
       "id": 7,
-      "type": "timeseries",
+      "type": "barchart",
       "title": "Actions each day",
-      "description": "Days are in UTC.",
+      "description": "The last two weeks, whatever range is chosen. Days are in UTC.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -564,15 +588,8 @@
           "min": 0,
           "decimals": 0,
           "custom": {
-            "drawStyle": "bars",
-            "stacking": {
-              "mode": "normal",
-              "group": "A"
-            },
             "fillOpacity": 85,
-            "lineWidth": 1,
-            "barAlignment": 1,
-            "barWidthFactor": 0.7
+            "lineWidth": 1
           }
         },
         "overrides": [
@@ -670,10 +687,30 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:MMM D"
+              }
+            ]
           }
         ]
       },
       "options": {
+        "xField": "Time",
+        "stacking": "normal",
+        "orientation": "vertical",
+        "barWidth": 0.7,
+        "groupWidth": 0.7,
+        "showValue": "never",
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 60,
         "legend": {
           "showLegend": true,
           "displayMode": "table",
@@ -694,7 +731,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(increase(strandline_actions_total{app=\"strandline\",action=\"sign_in\"}[1d] offset -25h))",
+          "expr": "sum(increase(strandline_actions_total{app=\"strandline\",action=\"sign_in\"}[1d] offset -25h)) or vector(0)",
           "legendFormat": "sign_in",
           "range": true,
           "instant": false
@@ -705,7 +742,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(increase(strandline_actions_total{app=\"strandline\",action=\"new_account\"}[1d] offset -25h))",
+          "expr": "sum(increase(strandline_actions_total{app=\"strandline\",action=\"new_account\"}[1d] offset -25h)) or vector(0)",
           "legendFormat": "new_account",
           "range": true,
           "instant": false
@@ -716,7 +753,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(increase(strandline_actions_total{app=\"strandline\",action=\"save\"}[1d] offset -25h))",
+          "expr": "sum(increase(strandline_actions_total{app=\"strandline\",action=\"save\"}[1d] offset -25h)) or vector(0)",
           "legendFormat": "save",
           "range": true,
           "instant": false
@@ -727,7 +764,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(increase(strandline_actions_total{app=\"strandline\",action=\"edit\"}[1d] offset -25h))",
+          "expr": "sum(increase(strandline_actions_total{app=\"strandline\",action=\"edit\"}[1d] offset -25h)) or vector(0)",
           "legendFormat": "edit",
           "range": true,
           "instant": false
@@ -738,13 +775,24 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(increase(strandline_actions_total{app=\"strandline\",action=\"remove\"}[1d] offset -25h))",
+          "expr": "sum(increase(strandline_actions_total{app=\"strandline\",action=\"remove\"}[1d] offset -25h)) or vector(0)",
           "legendFormat": "remove",
           "range": true,
           "instant": false
         }
       ],
-      "interval": "1d"
+      "interval": "1d",
+      "timeFrom": "13d",
+      "hideTimeOverride": true,
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "Time",
+            "mode": "outer"
+          }
+        }
+      ]
     },
     {
       "id": 8,
@@ -762,8 +810,8 @@
     {
       "id": 9,
       "type": "timeseries",
-      "title": "Time since the stream last moved",
-      "description": "Past the red line the stream counts as stopped, and UptimeRobot sends an email. A gap means the server was off or rebuilding.",
+      "title": "Delay in receiving saves",
+      "description": "How long since the server last heard from Jetstream, which sends it new saves. Normally seconds. Past the red line it counts as stopped, and UptimeRobot sends an email. A gap means the server was off or rebuilding.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -799,7 +847,7 @@
             "drawStyle": "line",
             "lineWidth": 2,
             "fillOpacity": 0,
-            "showPoints": "never",
+            "showPoints": "auto",
             "spanNulls": false,
             "thresholdsStyle": {
               "mode": "dashed"
@@ -871,7 +919,7 @@
             "drawStyle": "line",
             "lineWidth": 2,
             "fillOpacity": 0,
-            "showPoints": "never",
+            "showPoints": "auto",
             "spanNulls": false
           }
         },
@@ -907,7 +955,7 @@
       "id": 11,
       "type": "timeseries",
       "title": "Response time",
-      "description": "As Fly measures it, over six hours or longer.",
+      "description": "How long the server took to answer, as Fly measures it, over the hour before each point. A gap means nobody asked for anything.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -939,7 +987,7 @@
             "drawStyle": "line",
             "lineWidth": 2,
             "fillOpacity": 0,
-            "showPoints": "never",
+            "showPoints": "auto",
             "spanNulls": false
           }
         },
@@ -1003,7 +1051,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "histogram_quantile(0.5, sum(increase(fly_app_http_response_time_seconds_bucket{app=\"strandline\"}[$__interval])) by (le))",
+          "expr": "histogram_quantile(0.5, sum(increase(fly_app_http_response_time_seconds_bucket{app=\"strandline\"}[1h])) by (le))",
           "legendFormat": "Half are faster than",
           "range": true,
           "instant": false
@@ -1014,19 +1062,19 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "histogram_quantile(0.95, sum(increase(fly_app_http_response_time_seconds_bucket{app=\"strandline\"}[$__interval])) by (le))",
+          "expr": "histogram_quantile(0.95, sum(increase(fly_app_http_response_time_seconds_bucket{app=\"strandline\"}[1h])) by (le))",
           "legendFormat": "95% are faster than",
           "range": true,
           "instant": false
         }
       ],
-      "interval": "6h"
+      "interval": "5m"
     },
     {
       "id": 12,
       "type": "timeseries",
       "title": "Requests that failed",
-      "description": "Answers with a status of 500 or more, each hour or longer.",
+      "description": "Answers with a status of 500 or more.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -1059,7 +1107,7 @@
             "drawStyle": "line",
             "lineWidth": 2,
             "fillOpacity": 0,
-            "showPoints": "never",
+            "showPoints": "auto",
             "spanNulls": false
           }
         },
@@ -1090,7 +1138,7 @@
           "instant": false
         }
       ],
-      "interval": "1h"
+      "interval": "5m"
     },
     {
       "id": 13,
@@ -1129,7 +1177,7 @@
             "drawStyle": "line",
             "lineWidth": 2,
             "fillOpacity": 0,
-            "showPoints": "never",
+            "showPoints": "auto",
             "spanNulls": false
           }
         },
@@ -1198,7 +1246,7 @@
             "drawStyle": "line",
             "lineWidth": 2,
             "fillOpacity": 0,
-            "showPoints": "never",
+            "showPoints": "auto",
             "spanNulls": false
           }
         },
@@ -1267,7 +1315,7 @@
             "drawStyle": "line",
             "lineWidth": 2,
             "fillOpacity": 0,
-            "showPoints": "never",
+            "showPoints": "auto",
             "spanNulls": false
           }
         },
