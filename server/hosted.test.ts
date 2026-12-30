@@ -10,6 +10,7 @@ const key = await JoseKey.generate(['ES256'], 'test-key')
 Object.assign(process.env, { PUBLIC_URL: ORIGIN, OAUTH_PRIVATE_KEY: JSON.stringify(key.privateJwk), ANYONE_CAN_SAVE: 'true' })
 
 const { createApp } = await import('./api.ts')
+const { BOT_LIMIT } = await import('./config.ts')
 const { createAuth } = await import('./auth.ts')
 const { openAuthDb } = await import('./auth-db.ts')
 const { SAVES_STREAM, saveCursor } = await import('./cursor.ts')
@@ -113,10 +114,14 @@ test('the health check fails once the stream has stopped, whatever name it is as
   served = db
 })
 
-test('refuses the API to bots that give their name, but not pages or the health check', async () => {
+test('bots that give their name share one limit on the API, but not on pages or the health check', async () => {
   const ask = (path: string, agent: string) => app.request(ORIGIN + path, { headers: { 'user-agent': agent } })
   const crawler = 'Mozilla/5.0 (compatible; ExaSearchBot/1.0; +https://crawler.exa.ai/)'
-  assert.equal((await ask('/api/popular', crawler)).status, 403)
+  for (let i = 0; i < BOT_LIMIT.max; i++) assert.equal((await ask('/api/popular', i % 2 ? crawler : 'OtherBot/1.0')).status, 200)
+  const refused = await ask('/api/popular', crawler)
+  assert.equal(refused.status, 429)
+  assert.match(refused.headers.get('retry-after')!, /^\d+$/)
+  assert.equal((await refused.json()).error, 'too_many_requests')
   assert.equal((await ask('/api/popular', 'Mozilla/5.0 (iPhone; CPU iPhone OS 20_0 like Mac OS X) Safari/605.1.15')).status, 200)
   assert.equal((await ask('/api/popular', 'Mozilla/5.0 (Linux; Android 15; CUBOT KINGKONG) Chrome/150.0 Mobile')).status, 200)
   assert.notEqual((await ask('/domain/example.com', crawler)).status, 403)

@@ -49,8 +49,7 @@ export class HiddenList {
 
 /** Makes an index hide what is on the list and nothing else. Cheap when it already does. */
 export function applyHidden(db: Db, list: Hidden[]): boolean {
-  const keys = (entries: Hidden[]) => entries.map(({ kind, value }) => `${kind} ${value}`).toSorted().join('\n')
-  if (keys(list) === keys(copied(db))) return false
+  if (keyOf(list) === hiddenKey(db)) return false
   db.transaction(() => {
     db.prepare('DELETE FROM hidden').run()
     const insert = db.prepare('INSERT INTO hidden (kind, value) VALUES (?, ?)')
@@ -70,6 +69,11 @@ export function applyHidden(db: Db, list: Hidden[]): boolean {
 export const isHiddenLink = (db: Db, normalizedUrl: string) => linkMatcher(copied(db))(normalizedUrl)
 
 export const isHiddenAccount = (db: Db, did: string) => db.prepare("SELECT 1 FROM hidden WHERE kind = 'account' AND value = ?").get(did) !== undefined
+
+/** Text that changes whenever what an index hides does. */
+export const hiddenKey = (db: Db) => keyOf(copied(db))
+
+const keyOf = (list: Hidden[]) => list.map(({ kind, value }) => `${kind} ${value}`).toSorted().join('\n')
 
 const copied = (db: Db) => db.prepare<[], Hidden>('SELECT kind, value FROM hidden').all()
 
