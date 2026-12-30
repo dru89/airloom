@@ -9,6 +9,7 @@ test('with no settings, serves this machine alone and writes to nobody', () => {
   const { origin, isHosted, listenHost, writeList, canWriteTo } = readSettings({})
   assert.deepEqual([origin, isHosted, listenHost, canWriteTo], ['http://127.0.0.1:3000', false, '127.0.0.1', ''])
   assert.equal(writeList.has(ALICE), false)
+  assert.throws(() => readSettings({ MEMBERS_MAX: 'many' }), /takes a number/)
   assert.equal(readSettings({ PORT: '4000' }).origin, 'http://127.0.0.1:4000')
 })
 

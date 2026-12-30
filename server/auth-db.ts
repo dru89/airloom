@@ -25,7 +25,26 @@ CREATE TABLE IF NOT EXISTS browser_session (
 ) STRICT;
 `
 
-export const AUTH_LAYOUT: Layout = { first: 1, steps: [VERSION_1] }
+// Accounts signed in when this runs were here first, so they are members already.
+const VERSION_2 = `
+CREATE TABLE member (
+  did TEXT PRIMARY KEY,
+  requested_at TEXT NOT NULL,             -- when it first signed in
+  joined_at TEXT,                         -- null while it waits
+  removed_at TEXT                         -- set for an account kept out
+) STRICT;
+INSERT INTO member (did, requested_at, joined_at)
+SELECT did, strftime('%Y-%m-%dT%H:%M:%fZ'), strftime('%Y-%m-%dT%H:%M:%fZ') FROM oauth_session;
+
+-- One row.
+CREATE TABLE admission (
+  paused INTEGER NOT NULL,
+  reported_on TEXT                        -- the last day whoever runs the server was told the numbers
+) STRICT;
+INSERT INTO admission VALUES (0, NULL);
+`
+
+export const AUTH_LAYOUT: Layout = { first: 1, steps: [VERSION_1, VERSION_2] }
 
 export function openAuthDb(path: string, layout = AUTH_LAYOUT): Database.Database {
   const db = new Database(path)

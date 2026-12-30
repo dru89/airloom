@@ -45,6 +45,16 @@ _Avoid_: Reply, caption
 **Source**:
 The record format a save came from: community or Semble.
 
+### People
+
+**Member**:
+An account that has been let in, and can sign in whenever it likes.
+_Avoid_: User, subscriber
+
+**Waiting**:
+Said of an account that has signed in but has no place yet.
+_Avoid_: Pending, invited
+
 ### Views
 
 **Popular**:

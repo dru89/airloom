@@ -73,7 +73,14 @@ export const SESSION_DAYS = IS_HOSTED ? 90 : 14
 /** The saves stream has stopped if its cursor is older. Reading repos again can hold it up for a while. */
 export const HEALTHY_CURSOR_MS = 15 * 60_000
 
-/** How often to end sign-ins that have run out. */
+/** How many accounts get in without waiting, and how many a day after that. See members.ts. */
+export const MEMBERS_AT_ONCE = 50
+export const MEMBERS_PER_DAY = 10
+export const MEMBERS_MAX = settings.membersMax
+/** An ntfy topic to send news to. Anyone who knows the address can read it. */
+export const NOTIFY_URL = settings.notifyUrl
+
+/** How often to end sign-ins that have run out, and let in people who are waiting. */
 export const SESSION_CHECK_MS = 3_600_000
 
 /** Requests to the API from one visitor. A page waiting for titles asks 40 times a minute. */

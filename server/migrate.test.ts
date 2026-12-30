@@ -8,6 +8,7 @@ import { AUTH_LAYOUT, openAuthDb } from './auth-db.ts'
 import { hasDueFailures, rebuildReason } from './backfill.ts'
 import { SAVES_STREAM, saveCursor } from './cursor.ts'
 import { INDEX_LAYOUT, openIndex } from './db.ts'
+import { Members } from './members.ts'
 import { latestVersion, type Layout, versionOf } from './migrate.ts'
 import { BOOKMARK, putRecord } from './records.ts'
 
@@ -92,13 +93,14 @@ test('an index older than the first step is left for a rebuild', () => {
   db.close()
 })
 
-test('an auth.db from before versions keeps its sign-ins', () => {
-  oldAuth()
-  const before = new Database(path)
+test('an auth.db from before versions keeps its sign-ins, and those accounts are members', () => {
+  const before = openAuthDb(path, { first: 1, steps: AUTH_LAYOUT.steps.slice(0, 1) })
+  before.prepare("INSERT INTO oauth_session VALUES (?, 'tokens')").run(DID)
   before.pragma('user_version = 0')
   before.close()
   const db = openAuthDb(path)
-  assert.deepEqual([versionOf(db), count(db, 'oauth_session')], [1, 1])
+  assert.deepEqual([versionOf(db), count(db, 'oauth_session')], [latestVersion(AUTH_LAYOUT), 1])
+  assert.deepEqual(new Members(db).ask(DID), { isMember: true })
   db.close()
 })
 
@@ -108,7 +110,7 @@ test('auth.db is copied, privately, until a start with nothing to upgrade', () =
   openAuthDb(path, next).close()
   assert.equal(statSync(copy).mode & 0o777, 0o600)
   const saved = new Database(copy)
-  assert.deepEqual([versionOf(saved), count(saved, 'oauth_session')], [1, 1])
+  assert.deepEqual([versionOf(saved), count(saved, 'oauth_session')], [latestVersion(AUTH_LAYOUT), 1])
   saved.close()
   openAuthDb(path, next).close()
   assert.ok(!existsSync(copy))

@@ -101,7 +101,7 @@ Two SQLite files. `index.db` can be deleted and rebuilt at any time. `auth.db` c
 - Steps only go forward. A file newer than the code, as after switching branches, is refused and left alone.
 - `auth.db` can only ever be migrated. It is copied first, with the same permissions, to `auth.db.before-upgrade.db`. The next start that has nothing to upgrade deletes the copy, since it holds live tokens.
 
-**auth.db**: OAuth state, OAuth sessions keyed by DID, and browser sessions. Browser tokens are stored hashed. Only one process may open it, because an OAuth refresh token works once. A lock on an empty file beside each database, `auth.db.lock` and `index.db.lock`, enforces this. The system lets go of it even after a crash.
+**auth.db**: OAuth state, OAuth sessions keyed by DID, browser sessions, and who has joined or is waiting (`member`, and `admission` for whether new accounts are paused). Browser tokens are stored hashed. Only one server may open it, because an OAuth refresh token works once. `npm run members` opens it beside the server, but never touches those tokens. A lock on an empty file beside each database, `auth.db.lock` and `index.db.lock`, enforces this. The system lets go of it even after a crash.
 
 Notes:
 
@@ -238,7 +238,7 @@ Both show page titles, never another account's saver's title.
 
 ## Auth and writes
 
-The backend holds all OAuth tokens. The browser gets an HTTP-only session cookie and never sees them. Any atproto account can sign in.
+The backend holds all OAuth tokens. The browser gets an HTTP-only session cookie and never sees them. Any atproto account can sign in, once there is room for it.
 
 - `@atproto/oauth-client-node`. On localhost it uses the development client: `client_id` origin `http://localhost`, redirect to `127.0.0.1`, public client.
 - On your own machine, open the app at `http://127.0.0.1`, not `localhost`. The callback lands on `127.0.0.1`, and a cookie set on one is not sent to the other.
@@ -256,6 +256,17 @@ There is no separate sign-in page. Pressing "Sign in", or Save while signed out,
 Signing in returns to the same page. Someone who pressed Save comes back with that link picked out, but it isn't saved for them, because a save is public and they should press the button themselves. A sign-in that fails returns to the same place and says so. The server keeps the page to return to in a short-lived cookie, and accepts only paths on Strandline itself, so a sign-in can't be used to send someone to another site.
 
 **Write allowlist.** `WRITE_ALLOWLIST` lists the DIDs the server may write to, and defaults to empty. All writes go through one function that checks it. During development it holds only a test account. An account off the list can sign in and look, and the page says it can't save yet. `ANYONE_CAN_SAVE` lets every account save. The server refuses to start with it unless its address is HTTPS, so a copy on someone's own machine can't turn it on by accident.
+
+### Who gets in
+
+Each new account means reading everyone it follows, so accounts are let in at a rate the server can keep up with. Nobody is chosen: it is first come, first served, with no invitations.
+
+- The first 50 get in at once. After that the 10 who have waited longest get in each day (UTC), up to `MEMBERS_MAX`, 200 unless set.
+- Someone joins the queue by signing in, which proves the account is theirs. Then their tokens are dropped, and only the DID and the time are kept. The page gives the day to come back, as we have no way to reach them.
+- The limit applies at sign-in rather than at saving, because reading follows is the expensive part.
+- A member stays one after signing out or running out. Accounts signed in when this was added are members.
+- Whoever runs the server can list members, let one in early, remove one, or pause new ones. The list shows when people joined, never when they visit or what they do.
+- With `NOTIFY_URL` set, one message a day gives the numbers and no names, on days when someone joined or is waiting.
 
 ### Localhost and hosted
 
@@ -321,7 +332,7 @@ One Fly.io machine with 1 GB of memory and a 3 GB volume, always on, in the regi
 - **Never two machines.** Only one process may open the databases, so each deploy stops the server for a moment, and there is no spare.
 - Fly checks that pages can be served, and stops sending visitors when they can't. It doesn't use `/api/health`, since old pages are better than none when the stream has stopped. An uptime check outside Fly asks that.
 - Every push to `main` deploys once the checks pass.
-- Fly takes a snapshot of the volume each day and keeps 14. Losing `auth.db` signs everyone out, and `index.db` rebuilds itself.
+- Fly takes a snapshot of the volume each day and keeps 14. Losing `auth.db` signs everyone out and forgets who joined, and `index.db` rebuilds itself.
 
 ## Later
 
