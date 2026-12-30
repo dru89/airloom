@@ -7,7 +7,7 @@ import { FriendsPage } from './FriendsPage.tsx'
 import { Header } from './Header.tsx'
 import { PopularPage } from './PopularPage.tsx'
 import { SavesPage } from './SavesPage.tsx'
-import { SignInDialog, signInFailed, SignInPage, type SignInReason, unfinished } from './SignIn.tsx'
+import { SignInDialog, signInProblem, SignInPage, type SignInReason, unfinished } from './SignIn.tsx'
 
 const PAGES = [
   { path: '/', name: 'Popular' },
@@ -32,7 +32,7 @@ export function App() {
     )
   }, [])
   const isSignedIn = me ? me.account !== null : localStorage.getItem(SIGNED_IN_KEY) !== null
-  const [asking, setAsking] = useState(signInFailed ? unfinished : null)
+  const [asking, setAsking] = useState(signInProblem ? unfinished : null)
 
   async function signOut() {
     try {

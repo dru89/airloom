@@ -7,6 +7,7 @@ import type { Database } from 'better-sqlite3'
 import { SESSION_DAYS } from './config.ts'
 import { standardGuardedFetch } from './guarded-fetch.ts'
 import { resolveHandle } from './identity.ts'
+import { Members } from './members.ts'
 import { clientMetadata, keyset } from './oauth-client.ts'
 import { BOOKMARK } from './records.ts'
 
@@ -14,16 +15,26 @@ const STATE_MAX_AGE_MS = 3_600_000
 
 export class UnknownHandleError extends Error {}
 export class SignInCancelledError extends Error {}
+/** The account is real, but there is no room for it yet. */
+export class NotMemberError extends Error {
+  /** The day to come back, or null if nobody new is getting in. */
+  until: string | null
+  constructor(until: string | null) {
+    super('Waiting to join')
+    this.until = until
+  }
+}
 
 export interface AuthOptions {
   fetch?: typeof globalThis.fetch
   resolveHandle?: (handle: string) => Promise<string | null>
+  members?: Members
 }
 
 export type Auth = ReturnType<typeof createAuth>
 
 export function createAuth(db: Database, options: AuthOptions = {}) {
-  const { fetch = standardGuardedFetch, resolveHandle: resolve = resolveHandle } = options
+  const { fetch = standardGuardedFetch, resolveHandle: resolve = resolveHandle, members = new Members(db) } = options
   const client = new NodeOAuthClient({
     clientMetadata,
     keyset,
@@ -64,6 +75,8 @@ export function createAuth(db: Database, options: AuthOptions = {}) {
       return { url: url.href, ticket }
     },
 
+    members,
+
     /** Finishes a sign-in and returns the token that identifies this browser from now on. */
     async finishSignIn(params: URLSearchParams, ticket: string | undefined): Promise<{ did: string; token: string }> {
       const state = params.get('state')
@@ -77,6 +90,12 @@ export function createAuth(db: Database, options: AuthOptions = {}) {
           throw err
         })
         if (!canUpdateSaves((await session.getTokenInfo(false)).scope)) throw new Error('The account’s server did not grant what was asked for')
+        const admission = members.ask(session.did)
+        if (!admission.isMember) {
+          // Signing in proved whose account it is. Until there is room, its tokens are no use to us.
+          await client.revoke(session.did).catch((err: unknown) => console.warn(`Could not end a sign-in: ${String(err)}`))
+          throw new NotMemberError(admission.until)
+        }
         const token = randomToken()
         const expiresAt = new Date(Date.now() + SESSION_DAYS * 86_400_000).toISOString()
         db.prepare('INSERT INTO browser_session VALUES (?, ?, ?)').run(hash(token), session.did, expiresAt)

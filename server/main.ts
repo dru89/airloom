@@ -12,6 +12,7 @@ import { loadCursor, SAVES_STREAM } from './cursor.ts'
 import { type Db, openIndex } from './db.ts'
 import { guardedFetch } from './guarded-fetch.ts'
 import { lockFile } from './lock.ts'
+import { notify } from './notify.ts'
 import { PageFetcher } from './pages.ts'
 import { followSaves } from './stream.ts'
 
@@ -22,8 +23,14 @@ const pages = new PageFetcher()
 async function serveApp() {
   const auth = createAuth(openAuthDb(AUTH_DB))
   const circle = new Circle(auth.signedInDids)
-  auth.endExpired()
-  setInterval(() => auth.endExpired() && circle.changed(), SESSION_CHECK_MS).unref()
+  const checkAccounts = () => {
+    if (auth.endExpired()) circle.changed()
+    auth.members.admit()
+    const news = auth.members.dailyNews()
+    if (news) void notify(news)
+  }
+  checkAccounts()
+  setInterval(checkAccounts, SESSION_CHECK_MS).unref()
   const app = createApp({
     getDb: () => served,
     pages,

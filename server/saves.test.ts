@@ -253,6 +253,23 @@ test('limits requests from one address, and sign-ins sooner', async () => {
   assert.equal((await alice.send('GET', '/api/me')).status, 200)
 })
 
+test('someone who has to wait is told until when, and their tokens are dropped', async () => {
+  auth.members.setPaused(true)
+  const alice = browser()
+  const landsOn = async (returnTo: string) => (await alice.send('GET', await alice.startSignIn('alice.example', returnTo))).headers.get('location')
+  assert.equal(await landsOn('/?link=x'), '/?link=x&sign-in=waiting')
+  assert.equal(await alice.me(), null)
+  assert.equal(authDb.prepare('SELECT count(*) FROM oauth_session').pluck().get(), 0)
+  assert.deepEqual(auth.members.counts(), { joined: 0, joinedToday: 0, waiting: 1 })
+
+  auth.members.setPaused(false)
+  await alice.signIn()
+  auth.members.remove(ALICE)
+  assert.equal(await alice.me(), null)
+  assert.equal(auth.endExpired(), true)
+  assert.equal(await landsOn('/friends'), '/friends?sign-in=waiting')
+})
+
 test('refuses a sign-in that another browser started', async () => {
   const link = await browser().startSignIn('bob.example')
   const victim = browser()

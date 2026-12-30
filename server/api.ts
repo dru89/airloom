@@ -11,7 +11,7 @@ import type {
   SignInRequest, SignInResponse, TagsResponse,
 } from '../shared/api.ts'
 import { ensureAccount, findAccount, getAccount } from './accounts.ts'
-import { type Auth, SignInCancelledError, UnknownHandleError } from './auth.ts'
+import { type Auth, NotMemberError, SignInCancelledError, UnknownHandleError } from './auth.ts'
 import type { AvatarFetcher } from './avatars.ts'
 import { refreshIdentity } from './backfill.ts'
 import {
@@ -200,8 +200,10 @@ export function createApp({ getDb, pages, auth, avatars, addressOf, onViewersCha
       return c.redirect(page)
     } catch (err) {
       if (err instanceof SignInCancelledError) return c.redirect(page)
+      const pageSaying = (result: Record<string, string>) => `${page}${page.includes('?') ? '&' : '?'}${new URLSearchParams(result)}`
+      if (err instanceof NotMemberError) return c.redirect(pageSaying({ 'sign-in': 'waiting', ...(err.until && { until: err.until }) }))
       console.warn(`Sign-in failed: ${describe(err)}`)
-      return c.redirect(`${page}${page.includes('?') ? '&' : '?'}sign-in=failed`)
+      return c.redirect(pageSaying({ 'sign-in': 'failed' }))
     }
   })
 

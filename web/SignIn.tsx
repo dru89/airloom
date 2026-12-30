@@ -4,8 +4,17 @@ import { call, messageOf } from './api.ts'
 import { withoutScheme } from './links.ts'
 import { TopLinks } from './TopLinks.tsx'
 
-/** Set when the browser has just come back from a sign-in that didn't work. */
-export const signInFailed = takeParam('sign-in') === 'failed'
+const result = takeParam('sign-in')
+const until = takeParam('until')
+/** What to say about a sign-in that has just come back without working, or null. */
+export const signInProblem = result === 'failed' ? 'That sign-in didn’t finish. Try again.' : result === 'waiting' ? waitingMessage(until) : null
+
+function waitingMessage(day: string | null): string {
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return 'Strandline isn’t taking new people right now. You’re on the list, so try again another time.'
+  // Noon, so that it is the same day almost everywhere.
+  const date = new Date(`${day}T12:00:00Z`).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
+  return `You’re on the list. Strandline lets in a few new people each day, and your turn should come by ${date}. Sign in again then.`
+}
 
 /** The link someone pressed Save on before signing in. */
 export const linkToSave = takeParam('link')
@@ -85,7 +94,7 @@ export function SignInPage({ title, reason }: { title: string; reason: string })
 }
 
 function SignInForm({ returnTo }: { returnTo: string }) {
-  const [message, setMessage] = useState(signInFailed ? 'That sign-in didn’t finish. Try again.' : null)
+  const [message, setMessage] = useState(signInProblem)
   const [busy, setBusy] = useState(false)
 
   // Pressing Back from the account's server can bring this page back just as it was left.

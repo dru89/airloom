@@ -11,6 +11,7 @@
     "dev": "vite",
     "rebuild": "node server/main.ts --rebuild-only",
     "oauth-key": "node server/oauth-key.ts",
+    "members": "node --env-file-if-exists=.env server/members-cli.ts",
     "cli": "node server/cli.ts",
     "lexicons": "lex build --clear --lexicons ./lexicons --out ./shared/lexicons --import-ext .ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p web",

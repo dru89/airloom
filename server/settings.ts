@@ -21,6 +21,8 @@ export function readSettings(env: Record<string, string | undefined>) {
     isHosted,
     listenHost: env.LISTEN_HOST || '127.0.0.1',
     oauthPrivateKey: isHosted ? env.OAUTH_PRIVATE_KEY! : null,
+    membersMax: parseCount('MEMBERS_MAX', env.MEMBERS_MAX || '200'),
+    notifyUrl: env.NOTIFY_URL || null,
     clientIpHeader: env.CLIENT_IP_HEADER || null,
     writeList: anyoneCanSave ? ANYONE : allowlist,
     canWriteTo: anyoneCanSave ? 'anyone' : [...allowlist].join(', '),
@@ -40,6 +42,11 @@ function parseOrigin(value: string): string {
 function parseSwitch(name: string, value = ''): boolean {
   if (!['', 'true', 'false'].includes(value)) throw new Error(`${name} takes true or false, not "${value}"`)
   return value === 'true'
+}
+
+function parseCount(name: string, value: string): number {
+  if (!/^\d+$/.test(value)) throw new Error(`${name} takes a number, not "${value}"`)
+  return Number(value)
 }
 
 export function parseAllowlist(value: string): ReadonlySet<string> {

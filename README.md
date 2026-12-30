@@ -54,8 +54,20 @@ On your own machine you need none of these.
 | `LISTEN_HOST` | The network address to listen on. `0.0.0.0` in a container |
 | `CLIENT_IP_HEADER` | The header where your proxy puts the visitor's address, for the rate limit. Set it only behind a proxy that always overwrites it |
 | `ANYONE_CAN_SAVE` | `true` lets every account save, not only those in `WRITE_ALLOWLIST` |
+| `MEMBERS_MAX` | How many accounts may join in all. 200 unless set |
+| `NOTIFY_URL` | An [ntfy](https://ntfy.sh) topic, such as `https://ntfy.sh/<something unguessable>`, to tell once a day how many joined and are waiting. Anyone who knows the address can read it |
 
 `GET /api/health` answers 503 when Strandline has stopped receiving saves.
+
+## Who can sign in
+
+The first 50 accounts get in at once. After that people join a queue, and the 10 who have waited longest get in each day. `npm run members` lists who has joined or is waiting, and when. It works while the server runs:
+
+| Command | What it does |
+|---|---|
+| `npm run members let-in <handle>` | Lets someone in now, or before they ask |
+| `npm run members remove <handle>` | Signs someone out and keeps them out |
+| `npm run members pause` | Makes everyone new wait. `resume` undoes it |
 
 ## Deploying
 
@@ -76,5 +88,6 @@ Strandline runs on [Fly.io](https://fly.io), as `fly.toml` describes. Pushing to
 |---|---|
 | `fly logs` | Shows what the server prints |
 | `fly ssh console -C "node server/cli.ts stats"` | Runs a CLI command there |
+| `fly ssh console -C "node server/members-cli.ts"` | Lists who has joined or is waiting. Takes the same words as `npm run members` |
 | `fly volumes snapshots list <volume>` | Lists the daily snapshots. `fly volumes list` gives the volume |
 | `fly volumes create data --snapshot-id <id> --region iad --size 3` | Makes a new volume from one |
