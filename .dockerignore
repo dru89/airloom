@@ -1,0 +1,9 @@
+# Only what the image needs, so that databases and secrets can't end up in it.
+*
+!package.json
+!package-lock.json
+!vite.config.ts
+!server
+!shared
+!web
+**/*.test.ts
