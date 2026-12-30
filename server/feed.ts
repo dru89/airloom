@@ -1,5 +1,6 @@
 import type { FeedActivity, FeedLink, FoldedLinks } from '../shared/api.ts'
 import { FEED_LINKS_PER_DAY, FEED_PAGE_SIZE } from './config.ts'
+import { COMMENTS_SHOWN, commentFrom } from './comments.ts'
 import { type Db, now } from './db.ts'
 import { FOLLOW } from './circle.ts'
 import { FROM_DOMAIN } from './domain.ts'
@@ -12,6 +13,8 @@ export interface LinkFilter {
   by?: string
   /** Only links from this host, as it appears in a normalized URL. */
   domain?: string
+  /** Whose follows decide which comments show. Nobody signed in sees none. */
+  viewer?: string
   /** Count shares too. We only hold them for accounts that signed-in people follow. */
   shares: boolean
 }
@@ -26,10 +29,10 @@ function activitySql({ followedBy, by, domain, shares }: LinkFilter): string {
   const and = (...conditions: string[]) => [...where, ...conditions].join(' AND ')
   return `
 WITH activity AS (
-  SELECT 'save' AS kind, link_id, did, handle, original_url, record_uri, saved_at AS at FROM visible_save
+  SELECT 'save' AS kind, link_id, did, handle, original_url, record_uri, saved_at AS at, saver_note AS words FROM visible_save
   WHERE ${and('saved_at <= @asOf')}
   ${shares ? `UNION ALL
-  SELECT 'share', link_id, did, handle, original_url, record_uri, shared_at FROM visible_share
+  SELECT 'share', link_id, did, handle, original_url, record_uri, shared_at, text FROM visible_share
   WHERE ${and('shared_at > @since', 'shared_at <= @asOf')}` : ''}
 )`
 }
@@ -43,10 +46,16 @@ interface Row {
   record_uri: string
   at: string
   page_title: string | null
+  words: string | null
+  saved_by_you: 0 | 1
+  relation: FeedActivity['relation']
 }
 
+/** A feed link before pictures are added. */
+type ListedLink = Omit<FeedLink, 'activity'> & { id: number; activity: Omit<FeedActivity, 'avatarUrl'>[] }
+
 export interface FeedPage {
-  links: (FeedLink & { id: number })[]
+  links: ListedLink[]
   cursor: string | null
 }
 
@@ -56,13 +65,13 @@ export interface FeedPage {
  * always shown, and doesn't use up anyone's few.
  */
 export function friendsFeed(db: Db, viewer: string, cursor?: string): FeedPage {
-  return readPage(db, { followedBy: viewer, shares: true }, `accounts > 1 OR place <= ${FEED_LINKS_PER_DAY}`, cursor)
+  return readPage(db, { followedBy: viewer, viewer, shares: true }, `accounts > 1 OR place <= ${FEED_LINKS_PER_DAY}`, cursor)
 }
 
 /** The links folded behind one, given the `did` and `after` that came with it. */
 export function foldedLinks(db: Db, viewer: string, { did, after }: Pick<FoldedLinks, 'did' | 'after'>, cursor = after): FeedPage {
   const folded = `accounts = 1 AND place > ${FEED_LINKS_PER_DAY} AND did = @did AND day = substr(@after, 1, 10)`
-  const { links, cursor: next } = readPage(db, { followedBy: viewer, shares: true }, folded, cursor, { did, after })
+  const { links, cursor: next } = readPage(db, { followedBy: viewer, viewer, shares: true }, folded, cursor, { did, after })
   return { links: links.map((link) => ({ ...link, more: null })), cursor: next }
 }
 
@@ -73,7 +82,7 @@ export function countLinks(db: Db, filter: LinkFilter): number {
     .get(parameters(filter, now()))!
 }
 
-const parameters = ({ shares, ...named }: LinkFilter, asOf: string) => ({ ...named, asOf, ...(shares && { since: sharesSince() }) })
+const parameters = ({ shares, viewer, ...named }: LinkFilter, asOf: string) => ({ ...named, viewer: viewer ?? null, asOf, ...(shares && { since: sharesSince() }) })
 
 /** Links with activity that passes the filter, the most recent first. */
 export function listLinks(db: Db, filter: LinkFilter, cursor?: string): FeedPage {
@@ -110,7 +119,11 @@ function readPage(db: Db, filter: LinkFilter, condition: string, cursor?: string
   const rows = db
     .prepare<object, Row>(
       `${withActivity}
-       SELECT activity.*, link.page_title FROM activity JOIN link ON link.id = link_id
+       SELECT kind, link_id, did, handle, original_url, record_uri, at, link.page_title,
+         CASE WHEN ${COMMENTS_SHOWN} THEN words END AS words,
+         link_id IN (SELECT link_id FROM visible_save WHERE did = @viewer) AS saved_by_you,
+         CASE WHEN did = @viewer THEN 'you' WHEN did IN (SELECT subject_did FROM follow WHERE follower_did = @viewer) THEN 'followed' ELSE 'other' END AS relation
+       FROM activity JOIN link ON link.id = link_id
        WHERE link_id IN (SELECT value FROM json_each(@ids)) ORDER BY at DESC`,
     )
     .all({ ...named, ids: JSON.stringify(shown.map((row) => row.link_id)) })
@@ -119,12 +132,13 @@ function readPage(db: Db, filter: LinkFilter, condition: string, cursor?: string
   return {
     links: shown.map((row) => {
       const activity = byLink.get(row.link_id)!
-      const { did, handle, original_url, page_title } = activity[0]!
+      const { did, handle, original_url, page_title, saved_by_you } = activity[0]!
       const isLastBeforeFold = row.accounts === 1 && row.place === FEED_LINKS_PER_DAY && row.total > FEED_LINKS_PER_DAY
       return {
         id: row.link_id,
         url: original_url,
         pageTitle: page_title,
+        savedByYou: saved_by_you === 1,
         activity: latestPerAccount(activity),
         more: isLastBeforeFold ? { did, handle, count: row.total - FEED_LINKS_PER_DAY, after: cursorAt(row) } : null,
       }
@@ -134,18 +148,20 @@ function readPage(db: Db, filter: LinkFilter, condition: string, cursor?: string
 }
 
 /** One save and one share at most from each account, its newest. */
-function latestPerAccount(rows: Row[]): FeedActivity[] {
+function latestPerAccount(rows: Row[]): ListedLink['activity'] {
   const latest = new Map<string, Row>()
   for (const row of rows) {
     const key = `${row.kind} ${row.did}`
     if (!latest.has(key)) latest.set(key, row)
   }
-  return [...latest.values()].map(({ kind, did, handle, at, record_uri }) => ({
+  return [...latest.values()].map(({ kind, did, handle, at, record_uri, words, page_title, relation }) => ({
     kind,
     did,
     handle,
     at,
     postUrl: kind === 'share' ? `https://bsky.app/profile/${did}/post/${record_uri.slice(record_uri.lastIndexOf('/') + 1)}` : null,
+    comment: commentFrom(words, page_title),
+    relation,
   }))
 }
 

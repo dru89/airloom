@@ -230,3 +230,53 @@ test('pages and folds hold every link once, even when new ones arrive between pa
   assert.deepEqual(seen, new Map([...seen.keys()].map((url) => [url, 1])), 'none twice')
   assert.deepEqual(new Set(seen.keys()), expected)
 })
+
+const textOf = (text: string, ...links: [shown: string, uri: string][]) =>
+  parsePost('k', {
+    text,
+    createdAt: ago(1),
+    facets: links.map(([shown, uri]) => {
+      const byteStart = Buffer.byteLength(text.slice(0, text.indexOf(shown)))
+      return { ...facet(uri), index: { byteStart, byteEnd: byteStart + Buffer.byteLength(shown) } }
+    }),
+  })!.text
+
+test("a post's text leaves out links that stand alone, and keeps those in a sentence", () => {
+  assert.equal(textOf('Så bra 🎉 example.com/a-long-ti...\nLäs', ['example.com/a-long-ti...', 'https://www.example.com/a-long-title']), 'Så bra 🎉\nLäs')
+  assert.equal(textOf('Obsessed with atmochi.pet, a little friend', ['atmochi.pet', 'https://atmochi.pet']), 'Obsessed with atmochi.pet, a little friend')
+  assert.equal(textOf('Obsessed with atmochi.pet', ['atmochi.pet', 'https://atmochi.pet']), 'Obsessed with atmochi.pet')
+  assert.equal(textOf('One\n\nexample.com/1\n\nTwo', ['example.com/1', 'https://example.com/1']), 'One\n\nTwo')
+  assert.equal(textOf('Read: example.com/1 example.com/2', ['example.com/1', 'https://example.com/1'], ['example.com/2', 'https://example.com/2']), 'Read:')
+  assert.equal(textOf('Watch\nwww.example.com/watch?v=Iz...', ['www.example.com/watch?v=Iz...', 'https://www.example.com/watch?v=IzOE']), 'Watch')
+  assert.equal(textOf('Read this essay', ['this essay', 'https://example.com/1']), 'Read this essay')
+  assert.equal(textOf('https://example.com/1', ['https://example.com/1', 'https://example.com/1']), null)
+  // Positions that make no sense are ignored.
+  for (const index of [undefined, { byteStart: -1, byteEnd: 4 }, { byteStart: 9, byteEnd: 2 }, { byteStart: 'x', byteEnd: 4 }]) {
+    assert.equal(parsePost('k', { text: 'Hello', createdAt: ago(1), facets: [{ ...facet('https://example.com/1'), index }] })!.text, 'Hello')
+  }
+})
+
+const commentsIn = (db: Db, ...args: Parameters<typeof listLinks> extends [Db, ...infer Rest] ? Rest : never) =>
+  listLinks(db, ...args).links.flatMap((link) => link.activity.map(({ comment }) => comment))
+
+test('shows notes and post text from the viewer and accounts they follow, and nobody else', () => {
+  const db = setUp([BOB])
+  const url = 'https://example.com/1'
+  putPost(db, BOB, 'p1', { text: 'Worth your time', createdAt: ago(1), embed: card(url) })
+  for (const [did, note, hours] of [[CAROL, 'Buy now', 2], [VIEWER, 'Mine', 3]] as const) {
+    save(db, did, 's1', hours, url)
+    putRecord(db, { did, collection: ANNOTATION, rkey: 's1' }, { subject: `at://${did}/${BOOKMARK}/s1`, note, createdAt: ago(hours) })
+  }
+  assert.deepEqual(friendsFeed(db, VIEWER).links[0]!.activity.map(({ comment }) => comment), ['Worth your time'])
+  assert.deepEqual(commentsIn(db, { viewer: VIEWER, shares: false }), [null, 'Mine'])
+  assert.deepEqual(commentsIn(db, { shares: false }), [null, null])
+})
+
+test('leaves out comments that say nothing: the page title, and what automations write', () => {
+  const db = setUp()
+  db.prepare('INSERT INTO link (normalized_url, page_title) VALUES (?, ?)').run('https://example.com/1', 'A title')
+  for (const text of ['A title', 'Added by Airglow.', 'For each bookmark created in action 1, add a Kipclip annotation']) {
+    putPost(db, BOB, 'p1', { text, createdAt: ago(1), embed: card('https://example.com/1') })
+    assert.deepEqual(friendsFeed(db, VIEWER).links[0]!.activity.map(({ comment }) => comment), [null])
+  }
+})

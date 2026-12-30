@@ -115,3 +115,40 @@ test('the API says so while the index is being rebuilt', async () => {
   assert.equal(response.status, 503)
   assert.equal((await response.json()).error, 'index_not_ready')
 })
+
+test('shows comments only from the viewer and accounts they follow', () => {
+  const db = openIndex(':memory:')
+  for (const [did, hours] of [[ALICE, 1], [BOB, 2], [CAROL, 3]] as const) {
+    const rkey = save(db, did, 'https://example.com/noted', hours, CARD)
+    const parentCard = { uri: `at://${did}/${CARD}/${rkey}` }
+    putRecord(db, { did, collection: CARD, rkey: `n${rkey}` }, { type: 'NOTE', content: { text: `From ${did}` }, parentCard, createdAt: new Date(NOW).toISOString() })
+  }
+  db.prepare('INSERT INTO follow VALUES (?, ?, ?)').run('at://f', ALICE, BOB)
+  const comments = (viewer?: string) => popularLinks(db, NOW, viewer)[0]!.savers.map(({ comment }) => comment)
+  assert.deepEqual(comments(ALICE), [`From ${ALICE}`, `From ${BOB}`, null])
+  assert.deepEqual(comments(), [null, null, null])
+})
+
+test('says which savers the viewer knows, and which links they have saved', () => {
+  const db = openIndex(':memory:')
+  for (const did of [ALICE, BOB, CAROL]) save(db, did, 'https://example.com/all', 1)
+  for (const did of [BOB, CAROL]) save(db, did, 'https://example.com/saved-long-ago', 2)
+  save(db, ALICE, 'https://example.com/saved-long-ago', 90 * 24)
+  for (const did of [BOB, CAROL]) save(db, did, 'https://example.com/unsaved', 3)
+  db.prepare('INSERT INTO follow VALUES (?, ?, ?)').run('at://f', ALICE, BOB)
+  const links = popularLinks(db, NOW, ALICE)
+  const relations = Object.fromEntries(links[0]!.savers.map(({ did, relation }) => [did, relation]))
+  assert.deepEqual(relations, { [ALICE]: 'you', [BOB]: 'followed', [CAROL]: 'other' })
+  assert.deepEqual(links.map(({ savedByYou }) => savedByYou), [true, true, false])
+  const signedOut = popularLinks(db, NOW)
+  assert.ok(signedOut.every(({ savedByYou, savers }) => !savedByYou && savers.every(({ relation }) => relation === 'other')))
+})
+
+test('can count only the accounts the viewer follows', () => {
+  const db = openIndex(':memory:')
+  for (const did of [ALICE, BOB, CAROL]) save(db, did, 'https://example.com/all', 1)
+  for (const did of [ALICE, BOB]) save(db, did, 'https://example.com/one-friend', 1)
+  for (const [i, did] of [BOB, CAROL].entries()) db.prepare('INSERT INTO follow VALUES (?, ?, ?)').run(`at://f${i}`, ALICE, did)
+  const links = popularLinks(db, NOW, ALICE, { onlyFollowed: true })
+  assert.deepEqual(links.map(({ url, savers }) => [url, savers.length]), [['https://example.com/all', 2]])
+})

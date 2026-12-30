@@ -1,7 +1,7 @@
 import type { Client } from '@atproto/lex'
 import annotationSchema from '../shared/lexicons/com/kipclip/annotation.ts'
 import bookmarkSchema from '../shared/lexicons/community/lexicon/bookmarks/bookmark.ts'
-import type { EditSaveRequest, NewSaveRequest, OwnSave } from '../shared/api.ts'
+import type { EditSaveRequest, NewSaveRequest, OwnSave, TagsResponse } from '../shared/api.ts'
 import { SAVES_PAGE_SIZE } from './config.ts'
 import { type Db, now } from './db.ts'
 import { FROM_DOMAIN } from './domain.ts'
@@ -17,6 +17,10 @@ export class SaveNotFoundError extends Error {}
 /** Gives the index, or null during a rebuild. Ask again after waiting, since it can be replaced. */
 type GetDb = () => Db | null
 
+/** Everything about a save that a search looks through. */
+const SEARCHED = "concat_ws(' ', original_url, saver_title, page_title, saver_note, saver_description, tags)"
+const SEARCH_WORDS = 8
+
 interface Row {
   record_uri: string
   link_id: number
@@ -26,6 +30,7 @@ interface Row {
   saved_at: string
   saver_title: string | null
   saver_description: string | null
+  saver_note: string | null
   page_title: string | null
 }
 
@@ -36,17 +41,40 @@ export interface SavesPage {
   untitled: { id: number; url: string }[]
 }
 
-/** One account's saves, newest first, from one domain or all of them. */
-export function listSaves(db: Db, did: string, { cursor, domain }: { cursor?: string; domain?: string } = {}): SavesPage {
+interface SavesFilter {
+  cursor?: string
+  domain?: string
+  /** Normalized. */
+  url?: string
+  tag?: string
+  /** Every word must be somewhere in the save. */
+  search?: string
+}
+
+/** One account's saves, newest first: all of them, or those that match every filter given. */
+export function listSaves(db: Db, did: string, { cursor, domain, url, tag, search = '' }: SavesFilter = {}): SavesPage {
   // A cursor is the time and record of the last save shown.
   const [time, uri] = cursor?.split('|') ?? []
+  const words = search.split(/\s+/).filter(Boolean).slice(0, SEARCH_WORDS)
   const rows = db
     .prepare<object, Row>(
       `SELECT * FROM visible_save
        WHERE did = @did AND (saved_at, record_uri) < (@time, @uri) ${domain === undefined ? '' : `AND ${FROM_DOMAIN}`}
+         ${url === undefined ? '' : 'AND link_id = (SELECT id FROM link WHERE normalized_url = @url)'}
+         ${tag === undefined ? '' : 'AND EXISTS (SELECT 1 FROM json_each(tags) WHERE value = @tag)'}
+         ${words.map((_, i) => `AND ${SEARCHED} LIKE @word${i} ESCAPE '\\'`).join(' ')}
        ORDER BY saved_at DESC, record_uri DESC LIMIT @limit`,
     )
-    .all({ did, time: time ?? '~', uri: uri ?? '', limit: SAVES_PAGE_SIZE + 1, ...(domain !== undefined && { domain }) }) // ~ sorts after every time
+    .all({
+      did,
+      time: time ?? '~', // sorts after every time
+      uri: uri ?? '',
+      limit: SAVES_PAGE_SIZE + 1,
+      ...(domain !== undefined && { domain }),
+      ...(url !== undefined && { url }),
+      ...(tag !== undefined && { tag }),
+      ...Object.fromEntries(words.map((word, i) => [`word${i}`, `%${word.replace(/[\\%_]/g, '\\$&')}%`])),
+    })
   const page = rows.slice(0, SAVES_PAGE_SIZE)
   const last = page.at(-1)
   return {
@@ -58,6 +86,7 @@ export function listSaves(db: Db, did: string, { cursor, domain }: { cursor?: st
       savedAt: row.saved_at,
       saverTitle: row.saver_title || null,
       saverDescription: row.saver_description || null,
+      saverNote: row.saver_note || null,
       pageTitle: row.page_title,
     })),
     untitled: page.filter((row) => !row.saver_title).map((row) => ({ id: row.link_id, url: row.original_url })),
@@ -74,7 +103,21 @@ export function countSaves(db: Db, did: string, domain: string): number {
 }
 
 /**
- * Writes a community bookmark, with an annotation beside it if there is a title or description.
+ * Every tag on an account's community saves, with how many saves have it. The most used come first,
+ * after those used on links from `domain`, if one is given.
+ */
+export function listTags(db: Db, did: string, domain: string | null = null): TagsResponse['tags'] {
+  return db
+    .prepare<object, TagsResponse['tags'][number]>(
+      `SELECT tag.value AS name, count(DISTINCT record_uri) AS count FROM visible_save, json_each(tags) AS tag
+       WHERE did = @did AND source = 'community' GROUP BY tag.value
+       ORDER BY ${domain === null ? '' : `sum(${FROM_DOMAIN}) DESC,`} count DESC, max(saved_at) DESC, tag.value`,
+    )
+    .all({ did, ...(domain !== null && { domain }) })
+}
+
+/**
+ * Writes a community bookmark, with an annotation beside it if there is a title, description or note.
  * Saving a link again is fine: it makes a second save.
  */
 export async function createSave(repo: Client, getDb: GetDb, input: NewSaveRequest): Promise<string> {
@@ -84,11 +127,11 @@ export async function createSave(repo: Client, getDb: GetDb, input: NewSaveReque
 
   const rkey = newTid()
   const createdAt = now()
-  const tags = [...new Set((input.tags ?? []).map((tag) => tag.trim()).filter(Boolean))]
+  const tags = cleanTags(input.tags ?? [])
   const bookmark = { $type: BOOKMARK, subject: url, createdAt, ...(tags.length > 0 && { tags }) }
-  const words = { title: clean(input.title), description: clean(input.description) }
+  const words = { title: clean(input.title), description: clean(input.description), note: clean(input.note) }
   const annotation =
-    words.title || words.description
+    words.title || words.description || words.note
       ? withWords({ $type: ANNOTATION, subject: recordUri({ did, collection: BOOKMARK, rkey }), createdAt }, words)
       : null
 
@@ -108,7 +151,7 @@ export async function createSave(repo: Client, getDb: GetDb, input: NewSaveReque
   return rkey
 }
 
-/** Changes the saver's title or description. Anything left out of `input` stays as it is. */
+/** Changes the saver's title, description, note or tags. Anything left out of `input` stays as it is. */
 export async function editSave(repo: Client, getDb: GetDb, rkey: string, input: EditSaveRequest): Promise<void> {
   const did = repo.assertDid
   const subject = recordUri({ did, collection: BOOKMARK, rkey })
@@ -116,13 +159,15 @@ export async function editSave(repo: Client, getDb: GetDb, rkey: string, input: 
   // Read from the repo, not the index: kipclip may have written fields we don't store.
   const [bookmark, existing] = await Promise.all([readRecord(repo, BOOKMARK, rkey), readRecord(repo, ANNOTATION, rkey)])
   if (!bookmark) throw new SaveNotFoundError('This save no longer exists')
+  if (input.tags) await editTags(repo, getDb, rkey, bookmark, cleanTags(input.tags))
 
   const words: Words = {}
   if (input.title !== undefined) words.title = clean(input.title)
   if (input.description !== undefined) words.description = clean(input.description)
+  if (input.note !== undefined) words.note = clean(input.note)
   const base = existing?.value ?? (await otherAnnotation(repo, getDb(), subject)) ?? { $type: ANNOTATION, subject, createdAt: now() }
   const annotation = withWords(base, words)
-  if (!existing && !annotation.title && !annotation.description) return
+  if (!existing && !annotation.title && !annotation.description && !annotation.note) return
 
   const valid = validate(annotationSchema, annotation)
   // Either way this fails if another app wrote the annotation since we read it.
@@ -154,6 +199,16 @@ export async function deleteSave(repo: Client, getDb: GetDb, rkey: string): Prom
   for (const key of annotationKeys) deleteRecord(db, { did, collection: ANNOTATION, rkey: key })
 }
 
+/** Tags are on the bookmark itself, unlike the rest. Everything else in it stays as it is. */
+async function editTags(repo: Client, getDb: GetDb, rkey: string, { cid, value }: NonNullable<Awaited<ReturnType<typeof readRecord>>>, tags: string[]) {
+  if (JSON.stringify(tags) === JSON.stringify(value.tags ?? [])) return
+  const { tags: _old, ...rest } = value
+  const bookmark = { ...rest, ...(tags.length > 0 && { tags }) }
+  await repo.putRecord(validate(bookmarkSchema, bookmark), rkey, { swapRecord: cid })
+  const db = getDb()
+  if (db) putRecord(db, { did: repo.assertDid, collection: BOOKMARK, rkey }, bookmark)
+}
+
 /** An annotation some app wrote under another key. Its contents move to the key kipclip reads. */
 async function otherAnnotation(repo: Client, db: Db | null, subject: string): Promise<Record<string, unknown> | null> {
   const [key] = annotationKeysFor(db, subject)
@@ -171,6 +226,7 @@ function annotationKeysFor(db: Db | null, subject: string): string[] {
 interface Words {
   title?: string | null
   description?: string | null
+  note?: string | null
 }
 
 /** A copy of a record with these fields set, or removed where null. */
@@ -181,6 +237,10 @@ function withWords(record: Record<string, unknown>, words: Words): Record<string
 
 function clean(text: string | null | undefined): string | null {
   return text?.trim() || null
+}
+
+function cleanTags(tags: string[]): string[] {
+  return [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))]
 }
 
 function validate<T>(schema: { $safeParse(value: unknown): { success: true; value: T } | { success: false; reason: Error } }, record: unknown): T {

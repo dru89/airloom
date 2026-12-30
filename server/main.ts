@@ -1,6 +1,7 @@
 import { once } from 'node:events'
 import { createAdaptorServer } from '@hono/node-server'
 import { createApp } from './api.ts'
+import { AvatarFetcher } from './avatars.ts'
 import { createAuth, signedInDids } from './auth.ts'
 import { openAuthDb, openAuthDbReadonly } from './auth-db.ts'
 import { rebuild, rebuildReason, refreshIncompleteIdentities, retryFailures } from './backfill.ts'
@@ -20,7 +21,7 @@ const pages = new PageFetcher()
 async function serveApp() {
   const auth = createAuth(openAuthDb(AUTH_DB))
   const circle = new Circle(auth.signedInDids)
-  const server = createAdaptorServer({ fetch: createApp({ getDb: () => served, pages, auth, onViewersChanged: () => circle.changed() }).fetch })
+  const server = createAdaptorServer({ fetch: createApp({ getDb: () => served, pages, auth, avatars: new AvatarFetcher(), onViewersChanged: () => circle.changed() }).fetch })
   server.listen(PORT, HOST)
   await once(server, 'listening') // rejects if the port is taken
   console.log(`Open ${ORIGIN}`)
