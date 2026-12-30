@@ -50,6 +50,8 @@ const settings = readSettings(process.env)
 /** The network address to listen on. By default only this machine can reach the server. */
 export const LISTEN_HOST = settings.listenHost
 export const PORT = settings.port
+/** Where to publish usage and health, or null not to. It must not be reachable by the public. */
+export const METRICS_PORT = settings.metricsPort
 /** Where people open the app. */
 export const ORIGIN = settings.origin
 /** Whether this is a public server rather than a copy on someone's own machine. */

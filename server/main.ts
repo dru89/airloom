@@ -2,21 +2,24 @@ import { once } from 'node:events'
 import { createAdaptorServer } from '@hono/node-server'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import type { Database } from 'better-sqlite3'
+import type { Hono } from 'hono'
 import { createApp } from './api.ts'
 import { AvatarFetcher } from './avatars.ts'
 import { createAuth, signedInDids } from './auth.ts'
 import { openAuthDb, openAuthDbReadonly } from './auth-db.ts'
 import { rebuild, rebuildReason, refreshIncompleteIdentities, retryFailures } from './backfill.ts'
 import { Circle, readCircle, restartCircle } from './circle.ts'
-import { AUTH_DB, CAN_WRITE_TO, CLIENT_IP_HEADER, HIDDEN_CHECK_MS, INDEX_DB, LISTEN_HOST, ORIGIN, PORT, SESSION_CHECK_MS } from './config.ts'
+import { AUTH_DB, CAN_WRITE_TO, CLIENT_IP_HEADER, HIDDEN_CHECK_MS, INDEX_DB, LISTEN_HOST, METRICS_PORT, ORIGIN, PORT, SESSION_CHECK_MS } from './config.ts'
 import { loadCursor, SAVES_STREAM } from './cursor.ts'
 import { type Db, openIndex } from './db.ts'
 import { guardedFetch } from './guarded-fetch.ts'
 import { applyHidden, HiddenList } from './hidden.ts'
 import { lockFile } from './lock.ts'
+import { createMetrics } from './metrics.ts'
 import { notify } from './notify.ts'
 import { PageFetcher } from './pages.ts'
 import { followSaves } from './stream.ts'
+import { Usage } from './usage.ts'
 
 /** The index the API reads. Null while it is being rebuilt. */
 let served: Db | null = null
@@ -33,20 +36,31 @@ async function serveApp(authDb: Database) {
   }
   checkAccounts()
   setInterval(checkAccounts, SESSION_CHECK_MS).unref()
+  const usage = new Usage(authDb)
   const app = createApp({
     getDb: () => served,
     pages,
     auth,
+    usage,
     avatars: new AvatarFetcher(),
     addressOf: (c) => (CLIENT_IP_HEADER && c.req.header(CLIENT_IP_HEADER)) || getConnInfo(c).remote.address,
     onViewersChanged: () => circle.changed(),
   })
-  const server = createAdaptorServer({ fetch: app.fetch })
-  server.listen(PORT, LISTEN_HOST)
-  await once(server, 'listening') // rejects if the port is taken
+  const servers = [await listen(app, PORT)]
+  if (METRICS_PORT !== null) {
+    const metrics = createMetrics({ getDb: () => served, usage, members: auth.members, signedInDids: auth.signedInDids })
+    servers.push(await listen(metrics, METRICS_PORT))
+  }
   console.log(`Open ${ORIGIN}`)
   console.log(CAN_WRITE_TO ? `Can write to ${CAN_WRITE_TO}` : 'WRITE_ALLOWLIST is empty, so nothing can be saved')
-  return { server, circle }
+  return { servers, circle }
+}
+
+async function listen(app: Hono, port: number) {
+  const server = createAdaptorServer({ fetch: app.fetch })
+  server.listen(port, LISTEN_HOST)
+  await once(server, 'listening') // rejects if the port is taken
+  return server
 }
 
 /** Every index goes through here, so that nothing hidden is ever served. */
@@ -80,7 +94,7 @@ async function run(): Promise<void> {
   const opened = openIndex(INDEX_DB) // before serving, so that a failed upgrade stops here
   const authDb = openAuthDb(AUTH_DB)
   const hidden = new HiddenList(authDb)
-  const { server, circle } = await serveApp(authDb)
+  const { servers, circle } = await serveApp(authDb)
   setInterval(() => {
     if (served && applyHidden(served, hidden.list())) console.log('What is hidden has changed')
   }, HIDDEN_CHECK_MS).unref()
@@ -102,8 +116,10 @@ async function run(): Promise<void> {
 
     if (outcome === 'stopped') {
       console.log(`Stopped at ${loadCursor(db, SAVES_STREAM)!.seq}`)
-      server.close()
-      if ('closeAllConnections' in server) server.closeAllConnections()
+      for (const server of servers) {
+        server.close()
+        if ('closeAllConnections' in server) server.closeAllConnections()
+      }
       served = null
       db.close()
       return

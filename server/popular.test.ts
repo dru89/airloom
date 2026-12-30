@@ -9,6 +9,7 @@ import { type Db, openIndex } from './db.ts'
 import { PageFetcher } from './pages.ts'
 import { popularLinks } from './popular.ts'
 import { ANNOTATION, BOOKMARK, CARD, putRecord } from './records.ts'
+import { Usage } from './usage.ts'
 
 const [ALICE, BOB, CAROL] = ['a', 'b', 'c'].map((c) => `did:plc:${c.repeat(24)}`) as [string, string, string]
 const NOW = Date.now()
@@ -23,6 +24,11 @@ function save(db: Db, did: string, url: string, hours: number, collection: typeo
   return rkey
 }
 const urls = (db: Db) => popularLinks(db, NOW).map((link) => link.url)
+
+function accounts() {
+  const authDb = openAuthDb(':memory:')
+  return { auth: createAuth(authDb), usage: new Usage(authDb) }
+}
 
 test('needs two distinct accounts', () => {
   const db = openIndex(':memory:')
@@ -82,7 +88,7 @@ test('the API never shows a saver’s title, and reports pages still being fetch
     const bytes = Buffer.from('<title>The page</title>')
     return { url, status: 200, headers: new Headers({ 'content-type': 'text/html' }), body: '', bytes }
   })
-  const app = createApp({ getDb: () => db, pages, auth: createAuth(openAuthDb(':memory:')) })
+  const app = createApp({ getDb: () => db, pages, ...accounts() })
   const get = async () => (await app.request(`${ORIGIN}/api/popular`)).json()
 
   const first = await get()
@@ -105,13 +111,13 @@ test('a title that arrives quickly is in the first answer', async () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     return { url, status: 200, headers: new Headers({ 'content-type': 'text/html' }), body: '', bytes: Buffer.from('<title>Quick</title>') }
   })
-  const response = await createApp({ getDb: () => db, pages, auth: createAuth(openAuthDb(':memory:')) }).request(`${ORIGIN}/api/popular`)
+  const response = await createApp({ getDb: () => db, pages, ...accounts() }).request(`${ORIGIN}/api/popular`)
   const { links, titlesPending } = await response.json()
   assert.deepEqual([links[0].pageTitle, titlesPending], ['Quick', false])
 })
 
 test('the API says so while the index is being rebuilt', async () => {
-  const response = await createApp({ getDb: () => null, pages: new PageFetcher(), auth: createAuth(openAuthDb(':memory:')) }).request(`${ORIGIN}/api/popular`)
+  const response = await createApp({ getDb: () => null, pages: new PageFetcher(), ...accounts() }).request(`${ORIGIN}/api/popular`)
   assert.equal(response.status, 503)
   assert.equal((await response.json()).error, 'index_not_ready')
 })
