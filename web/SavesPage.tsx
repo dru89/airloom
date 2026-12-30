@@ -42,7 +42,7 @@ export function SavesPage({ me, did }: { me: Me; did: string }) {
       <SearchOrSave text={text} onType={setText} canWrite={canWrite} onSaved={saved} isSavedAlready={link !== null && Boolean(saves?.length)} />
       {!canWrite && (
         <p className="notice">
-          Airloom can’t write to this account. To allow it, add <code>{did}</code> to <code>WRITE_ALLOWLIST</code> in <code>.env</code> and restart.
+          Strandline can’t write to this account. To allow it, add <code>{did}</code> to <code>WRITE_ALLOWLIST</code> in <code>.env</code> and restart.
         </p>
       )}
       <div className="columns saves">

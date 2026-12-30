@@ -121,7 +121,7 @@ export function createGuardedFetch(options: GuardOptions = {}) {
     for (let redirects = 0; ; redirects++) {
       const response = await request(url, {
         signal,
-        headers: { 'user-agent': 'airloom', ...(contentTypes && { accept: contentTypes.join(', ') }) },
+        headers: { 'user-agent': 'strandline', ...(contentTypes && { accept: contentTypes.join(', ') }) },
       })
 
       const location = response.headers.get('location')

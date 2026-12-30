@@ -194,7 +194,7 @@ function Editor({ editing: { save, count, allTags, opener, inYourSaves }, canWri
               {save.source === 'semble' ? (
                 <>You saved this on Semble, so that’s where to change it. <a className="text" href={`https://semble.so/url?${new URLSearchParams({ id: save.url })}`}>Open in Semble</a></>
               ) : (
-                <>Airloom isn’t allowed to change this account’s saves. <a className="text" href="/saves">See why</a></>
+                <>Strandline isn’t allowed to change this account’s saves. <a className="text" href="/saves">See why</a></>
               )}
             </p>
           </>

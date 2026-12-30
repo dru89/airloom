@@ -23,10 +23,10 @@ import { popularLinks } from './popular.ts'
 import { openRepo, WriteNotAllowedError } from './repo.ts'
 import { countSaves, createSave, deleteSave, editSave, InvalidSaveError, listSaves, listTags, SaveNotFoundError } from './saves.ts'
 
-const SESSION_COOKIE = 'airloom_session'
-const SIGN_IN_COOKIE = 'airloom_sign_in'
+const SESSION_COOKIE = 'strandline_session'
+const SIGN_IN_COOKIE = 'strandline_sign_in'
 /** Where to go after signing in. */
-const RETURN_COOKIE = 'airloom_return'
+const RETURN_COOKIE = 'strandline_return'
 const COOKIE = { httpOnly: true, sameSite: 'Lax', path: '/' } as const
 
 class ApiError extends Error {
@@ -71,7 +71,7 @@ export function createApp({ getDb, pages, auth, avatars, onViewersChanged = () =
   app.use('/api/*', async (c, next) => {
     // Other sites can make a browser send requests here, but can't hide where they came from.
     if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header('origin') !== ORIGIN) {
-      throw new ApiError(403, 'wrong_origin', `Open Airloom at ${ORIGIN}`)
+      throw new ApiError(403, 'wrong_origin', `Open Strandline at ${ORIGIN}`)
     }
     await next()
   })
@@ -84,7 +84,7 @@ export function createApp({ getDb, pages, auth, avatars, onViewersChanged = () =
 
   function index(): Db {
     const db = getDb()
-    if (!db) throw new ApiError(503, 'index_not_ready', 'Airloom is reading saves from the network. This takes a few minutes.')
+    if (!db) throw new ApiError(503, 'index_not_ready', 'Strandline is reading saves from the network. This takes a few minutes.')
     return db
   }
   const currentDid = (c: Context) => auth.didFor(getCookie(c, SESSION_COOKIE))
@@ -238,7 +238,7 @@ export function createApp({ getDb, pages, auth, avatars, onViewersChanged = () =
     const viewer = currentDid(c)
     const db = index()
     const account = findAccount(db, c.req.param('account'))
-    if (!account) throw new ApiError(404, 'not_found', 'Airloom has nothing from that account')
+    if (!account) throw new ApiError(404, 'not_found', 'Strandline has nothing from that account')
     const { did, handle } = account
     const includesShares = viewer !== null && follows(db, viewer, did)
     const relation = did === viewer ? 'you' : includesShares ? 'followed' : 'other'
@@ -311,7 +311,7 @@ export function createApp({ getDb, pages, auth, avatars, onViewersChanged = () =
 function toApiError(err: unknown, sessionEnded: () => boolean): ApiError {
   if (err instanceof ApiError) return err
   if (err instanceof WriteNotAllowedError) {
-    return new ApiError(403, 'writes_not_allowed', 'Airloom is not allowed to write to this account. Add its DID to WRITE_ALLOWLIST.')
+    return new ApiError(403, 'writes_not_allowed', 'Strandline is not allowed to write to this account. Add its DID to WRITE_ALLOWLIST.')
   }
   if (err instanceof InvalidSaveError) return new ApiError(400, 'invalid_request', err.message)
   if (err instanceof SaveNotFoundError) return new ApiError(404, 'not_found', err.message)
@@ -320,7 +320,7 @@ function toApiError(err: unknown, sessionEnded: () => boolean): ApiError {
   if (err instanceof XrpcError) {
     return new ApiError(502, 'upstream_failed', 'Your account’s server did not accept that. Try again in a moment.')
   }
-  return new ApiError(500, 'internal', 'Something went wrong in Airloom. The terminal has the details.')
+  return new ApiError(500, 'internal', 'Something went wrong in Strandline. The terminal has the details.')
 }
 
 type FieldType = 'string' | 'string?' | 'strings'

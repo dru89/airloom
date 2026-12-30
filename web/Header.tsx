@@ -17,7 +17,7 @@ interface HeaderProps {
 export function Header({ pages, me, onSignOut, onSignIn }: HeaderProps) {
   return (
     <header className="bar">
-      <a className="brand" href="/"><Mark />Airloom</a>
+      <a className="brand" href="/"><Mark />Strandline</a>
       {pages.length > 0 && (
         <nav>
           {pages.map(({ path, name }) => (
@@ -40,12 +40,13 @@ export function Header({ pages, me, onSignOut, onSignIn }: HeaderProps) {
   )
 }
 
-/** Three days of saves, the last one yours. */
+/** Two tide lines, the newer one with your save on top. The files in brand/ have the mark for larger sizes. */
 function Mark() {
   return (
-    <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
-      <path fill="currentColor" d="M0 16h6v4H0zM8 16h6v4H8zM8 10h6v4H8zM16 16h6v4h-6zM16 10h6v4h-6z" />
-      <path fill="var(--you)" d="M16 4h6v4h-6z" />
+    <svg width="24" height="24" viewBox="0 0 16 16" aria-hidden="true">
+      <path fill="currentColor" d="M0 4h4v3H0zM4 2h4v3H4zM12 3h4v3h-4z" />
+      <path fill="var(--you)" d="M8 1h4v3H8z" />
+      <path fill="currentColor" opacity=".5" d="M0 10h4v3H0zM4 8h4v3H4zM8 9h4v3H8zM12 12h4v3h-4z" />
     </svg>
   )
 }

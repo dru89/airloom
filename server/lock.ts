@@ -10,7 +10,7 @@ export function lockFile(path: string): void {
     writeFileSync(lockPath, String(process.pid), { flag: 'wx' })
   } catch {
     const pid = Number(readFileSync(lockPath, 'utf8'))
-    if (isRunning(pid)) throw new Error(`Airloom is already running on ${path} (process ${pid}). Stop it first, or delete ${lockPath} if that is wrong.`)
+    if (isRunning(pid)) throw new Error(`Strandline is already running on ${path} (process ${pid}). Stop it first, or delete ${lockPath} if that is wrong.`)
     writeFileSync(lockPath, String(process.pid))
   }
   process.on('exit', () => rmSync(lockPath, { force: true }))
