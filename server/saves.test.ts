@@ -7,7 +7,7 @@ import { ensureAccount, setAccountStatus } from './accounts.ts'
 import { createApp } from './api.ts'
 import { createAuth } from './auth.ts'
 import { openAuthDb } from './auth-db.ts'
-import { API_LIMIT, ORIGIN, SIGN_IN_LIMIT } from './config.ts'
+import { ORIGIN, SIGN_IN_LIMIT, SIGNED_OUT_LIMIT } from './config.ts'
 import { type Db, openIndex } from './db.ts'
 import { PageFetcher } from './pages.ts'
 import { ANNOTATION, BOOKMARK, CARD, putRecord } from './records.ts'
@@ -248,10 +248,14 @@ test('limits requests from one address, and sign-ins sooner', async () => {
   assert.equal((await refused.json()).error, 'too_many_requests')
   assert.equal((await alice.send('GET', '/api/me')).status, 200)
 
-  for (let i = SIGN_IN_LIMIT.max + 2; i < API_LIMIT.max; i++) await alice.send('GET', '/api/me')
+  for (let i = SIGN_IN_LIMIT.max + 2; i < SIGNED_OUT_LIMIT.max; i++) await alice.send('GET', '/api/me')
   assert.equal((await alice.send('GET', '/api/me')).status, 429)
   address = '203.0.113.2'
   assert.equal((await alice.send('GET', '/api/me')).status, 200)
+  address = '203.0.113.3'
+  await alice.signIn()
+  for (let i = 0; i < SIGNED_OUT_LIMIT.max; i++) await alice.send('GET', '/api/me')
+  assert.equal((await alice.send('GET', '/api/me')).status, 200, 'someone signed in has more')
 })
 
 test('someone who has to wait is told until when, and their tokens are dropped', async () => {
