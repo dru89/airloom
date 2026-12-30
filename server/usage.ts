@@ -59,6 +59,9 @@ export function isPageView(headers: Headers): boolean {
   return (
     headers.get('sec-fetch-dest') === 'document' &&
     !headers.get('sec-purpose')?.includes('prefetch') &&
-    !/bot|crawl|spider|headless|lighthouse|preview/i.test(headers.get('user-agent') ?? '')
+    !isNamedBot(headers)
   )
 }
+
+/** Whether a request says it comes from a program that reads sites, as honest ones do. Cubot makes phones. */
+export const isNamedBot = (headers: Headers) => /(?<!cu)bot|crawl|spider|headless|lighthouse|preview/i.test(headers.get('user-agent') ?? '')

@@ -31,7 +31,7 @@ import { isHiddenAccount } from './hidden.ts'
 import type { WriteList } from './settings.ts'
 import { suggestAccounts } from './suggestions.ts'
 import { countSaves, createSave, deleteSave, editSave, InvalidSaveError, listSaves, listTags, SaveNotFoundError } from './saves.ts'
-import { type Counted, isPageView, type Usage } from './usage.ts'
+import { type Counted, isNamedBot, isPageView, type Usage } from './usage.ts'
 
 const SESSION_COOKIE = 'strandline_session'
 const SIGN_IN_COOKIE = 'strandline_sign_in'
@@ -116,6 +116,11 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
       await next()
     }
   }
+  // Answers are costly, and a crawler with many addresses stays under the limits below. Pages still load, for link previews.
+  app.use('/api/*', async (c, next) => {
+    if (isNamedBot(c.req.raw.headers)) throw new ApiError(403, 'no_bots', 'Bots can’t use this. See /robots.txt')
+    await next()
+  })
   const [signedInLimit, signedOutLimit] = [limitedTo(API_LIMIT), limitedTo(SIGNED_OUT_LIMIT)]
   app.use('/api/*', (c, next) => (currentDid(c) ? signedInLimit : signedOutLimit)(c, next))
   app.use('/api/*', async (c, next) => {
