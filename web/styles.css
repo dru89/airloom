@@ -178,11 +178,12 @@ blockquote .name { font-size: .875rem; }
 .search input::placeholder { color: var(--placeholder); opacity: 1; }
 .search .primary { height: 3rem; padding: 0 1.5rem; border-color: var(--ink); border-radius: 1.5rem; background: var(--ink); color: var(--surface); font-size: 1rem; }
 .search p { flex-basis: 100%; margin: 0 0 0 1.1rem; }
-.prose { max-width: 44rem; }
+/* Starts where the footer does, as every page does */
+.prose > * { max-width: 39rem; }
 .prose h2 { margin-top: 2rem; font-size: 1.25rem; font-weight: 800; letter-spacing: -.015em; }
 .prose :is(p, li) { margin-top: .6rem; line-height: 1.5; overflow-wrap: anywhere; }
 .prose ul { padding-left: 1.2rem; list-style: disc; }
-.prose .lead-in { max-width: none; margin-top: .75rem; }
+.prose .lead-in { max-width: 39rem; margin-top: .75rem; }
 footer { max-width: 75rem; margin: 0 auto; padding: 0 2.5rem 2rem; color: var(--muted); font-size: .875rem; }
 .notice { margin-top: 1rem; padding: 1rem 1.25rem; border-radius: 1rem; background: var(--surface); overflow-wrap: anywhere; }
 .saves { margin-top: 1.75rem; }
