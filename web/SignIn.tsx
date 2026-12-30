@@ -124,7 +124,7 @@ function SignInForm({ returnTo }: { returnTo: string }) {
       <HandleInput name="account" label="Your Bluesky handle" />
       {message && <p role="alert">{message}</p>}
       <button className="pill primary" disabled={busy}>{busy ? 'Opening your server…' : 'Continue'}</button>
-      <p className="hint">You’ll enter your password on your account’s own server, never here. Any other atproto account works too.</p>
+      <p className="hint">You’ll enter your password on your account’s own server, never here. Any other atproto account works too. <a className="text" href="/privacy">What Strandline keeps</a></p>
     </form>
   )
 }

@@ -67,6 +67,7 @@ The first 50 accounts get in at once. After that people join a queue, and the 10
 |---|---|
 | `npm run members let-in <handle>` | Lets someone in now, or before they ask |
 | `npm run members remove <handle>` | Signs someone out and keeps them out |
+| `npm run members forget <handle>` | Signs someone out and deletes what is kept about them, when they ask |
 | `npm run members pause` | Makes everyone new wait. `resume` undoes it |
 
 ## Hiding things

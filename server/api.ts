@@ -341,7 +341,7 @@ export function createApp({ getDb, pages, auth, avatars, addressOf, onViewersCha
   app.all('/api/*', () => {
     throw new ApiError(404, 'not_found', 'No such route')
   })
-  for (const page of ['/saves', '/friends', '/domain/:domain', '/account/:account']) app.get(page, serveStatic({ path: './dist/index.html', onFound: revalidate }))
+  for (const page of ['/saves', '/friends', '/domain/:domain', '/account/:account', '/privacy']) app.get(page, serveStatic({ path: './dist/index.html', onFound: revalidate }))
   // Their names change with their contents.
   app.use('/assets/*', serveStatic({ root: './dist', onFound: (_, c) => c.header('cache-control', 'public, max-age=31536000, immutable') }))
   app.use(serveStatic({ root: './dist', onFound: revalidate }))

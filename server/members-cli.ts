@@ -14,6 +14,7 @@ const USAGE = `Usage: npm run members [command]
   list               Everyone who has joined or is waiting, and when (the default)
   let-in <account>   Lets an account in now, or before it asks. Takes a handle or DID
   remove <account>   Signs an account out and keeps it out
+  forget <account>   Signs an account out and deletes what is kept about it. It can join again
   pause, resume      Stops letting new accounts in, or starts again`
 
 const [command = 'list', account] = process.argv.slice(2)
@@ -32,6 +33,10 @@ try {
     case 'remove':
       if (!members.remove(await didOf(needed(account)))) throw new Error(`${account} never signed in`)
       console.log(`${account} is signed out, and can't sign in again`)
+      break
+    case 'forget':
+      if (!members.forget(await didOf(needed(account)))) throw new Error(`${account} never signed in`)
+      console.log(`${account} is signed out and forgotten. Backups still have it for 14 days`)
       break
     case 'pause':
     case 'resume':
