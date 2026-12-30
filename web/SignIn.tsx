@@ -11,10 +11,10 @@ const until = takeParam('until')
 export const signInProblem = result === 'failed' ? 'That sign-in didn’t finish. Try again.' : result === 'waiting' ? waitingMessage(until) : null
 
 function waitingMessage(day: string | null): string {
-  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return 'You’re on the list, but Strandline isn’t letting anyone new in right now. Try again another day.'
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return 'Strandline has no room for new people right now, but you’re in line for a place. It can’t message you, so sign in again another day to check.'
   // Noon, so that it is the same day almost everywhere.
   const date = new Date(`${day}T12:00:00Z`).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
-  return `You’re on the list. Strandline lets in a few new people each day, and your turn should come by ${date}. Sign in again then.`
+  return `You’re in line for a place. Strandline lets in a few new people each day, and your turn should come by ${date}. It can’t message you, so sign in again then.`
 }
 
 /** The link someone pressed Save on before signing in. */

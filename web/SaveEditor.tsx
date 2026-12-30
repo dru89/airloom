@@ -197,7 +197,7 @@ function Editor({ editing: { save, count, allTags, opener, inYourSaves }, canWri
               {save.saverNote && <p className="said">{save.saverNote}</p>}
               <p className="hint">
                 {save.source === 'semble' ? (
-                  <>You saved this on Semble. Change it there. <a className="text" href={`https://semble.so/url?${new URLSearchParams({ id: save.url })}`}>Open in Semble</a></>
+                  <>You saved this on Semble. <a className="text" href={`https://semble.so/url?${new URLSearchParams({ id: save.url })}`}>Change it there</a>.</>
                 ) : (
                   <>Strandline can’t change this account’s saves yet. <a className="text" href="/saves">See why</a></>
                 )}
