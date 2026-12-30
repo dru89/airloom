@@ -1,26 +1,22 @@
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import Database from 'better-sqlite3'
+
+/** Kept so that they aren't closed as garbage, which would let go of the lock. */
+const held: Database.Database[] = []
 
 /**
  * Stops two processes from using one database. A rebuild deletes index.db, and two processes
- * refreshing the same OAuth token would end the session.
+ * refreshing the same OAuth token would end the session. SQLite's own lock on an empty file beside
+ * it is used because the system lets go of it however the process ends. A file naming the process
+ * would outlive a crash, and by then its number can belong to another process.
  */
 export function lockFile(path: string): void {
-  const lockPath = `${path}.pid`
+  const lock = new Database(`${path}.lock`, { timeout: 0 })
   try {
-    writeFileSync(lockPath, String(process.pid), { flag: 'wx' })
-  } catch {
-    const pid = Number(readFileSync(lockPath, 'utf8'))
-    if (isRunning(pid)) throw new Error(`Strandline is already running on ${path} (process ${pid}). Stop it first, or delete ${lockPath} if that is wrong.`)
-    writeFileSync(lockPath, String(process.pid))
+    lock.exec('BEGIN EXCLUSIVE')
+  } catch (err) {
+    lock.close()
+    if (err instanceof Database.SqliteError && err.code.startsWith('SQLITE_BUSY')) throw new Error(`Strandline is already running on ${path}. Stop it first.`, { cause: err })
+    throw err
   }
-  process.on('exit', () => rmSync(lockPath, { force: true }))
-}
-
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
+  held.push(lock)
 }

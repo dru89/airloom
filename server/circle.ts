@@ -5,9 +5,9 @@ import { l } from '@atproto/lex'
 import { type JetstreamConsumer, LexIndexer } from '@bsky/jetstream'
 import { ensureAccount, getAccount, setAccountStatus, setIdentity } from './accounts.ts'
 import {
-  clearFailure, cursorProblem, forEachLimited, inactiveStatus, type ListOptions, listRecords, recordFailure, toRecord, withRetries,
+  clearFailure, cursorProblem, inactiveStatus, type ListOptions, listRecords, NOT_REACHED, readRound, recordFailure, timeLimit, toRecord, withRetries,
 } from './backfill.ts'
-import { BACKFILL_CONCURRENCY, FAILURE_CHECK_MS, JETSTREAM_FILTER_CHARS, REBUILD_MAX_WAIT_MS } from './config.ts'
+import { FAILURE_CHECK_MS, FOLLOWS_MAX, JETSTREAM_FILTER_CHARS, REBUILD_MAX_WAIT_MS, REBUILD_ROUND_MS } from './config.ts'
 import { CIRCLE_STREAM, currentSeq, saveCursor } from './cursor.ts'
 import { type Db, now } from './db.ts'
 import { isDeletedIdentity, resolveIdentity } from './identity.ts'
@@ -95,17 +95,23 @@ function followedDids(db: Db): string[] {
 }
 
 /** Reads what is missing about the circle, and drops accounts that left it. */
-export async function readCircle(db: Db, viewers: string[], signal?: AbortSignal): Promise<void> {
+export async function readCircle(db: Db, viewers: string[], signal?: AbortSignal, roundMs = REBUILD_ROUND_MS): Promise<void> {
   const list = JSON.stringify(viewers)
+  /** Leaves an account for later, so that the stream can go on. */
+  const putOff = (collection: string) => (did: string) => {
+    if (signal?.aborted) return
+    recordFailure(db, did, collection, new Error(NOT_REACHED))
+    markRead(db, did, collection)
+  }
   db.transaction(() => {
     db.prepare('DELETE FROM follow WHERE follower_did NOT IN (SELECT value FROM json_each(?))').run(list)
     for (const table of ['circle_read', 'backfill_failure']) {
       db.prepare(`DELETE FROM ${table} WHERE collection = ? AND did NOT IN (SELECT value FROM json_each(?))`).run(FOLLOW, list)
     }
   })()
-  await forEachLimited(unread(db, viewers, FOLLOW), BACKFILL_CONCURRENCY, async (did) => {
+  await readRound(unread(db, viewers, FOLLOW), roundMs, async (did) => {
     if (!signal?.aborted) await readFollows(db, did, signal)
-  })
+  }, putOff(FOLLOW))
 
   db.transaction(() => {
     db.prepare('DELETE FROM share WHERE did NOT IN (SELECT subject_did FROM follow)').run()
@@ -116,9 +122,9 @@ export async function readCircle(db: Db, viewers: string[], signal?: AbortSignal
   const dids = unread(db, followedDids(db), POST)
   if (dids.length === 0) return
   console.log(`Reading posts from ${dids.length} followed accounts`)
-  await forEachLimited(dids, BACKFILL_CONCURRENCY, async (did) => {
+  await readRound(dids, roundMs, async (did) => {
     if (!signal?.aborted) await readPosts(db, did, signal)
-  })
+  }, putOff(POST))
   if (!signal?.aborted) console.log(`Read them. ${db.prepare('SELECT count(*) FROM share').pluck().get()} links shared`)
 }
 
@@ -139,10 +145,19 @@ function markRead(db: Db, did: string, collection: string): void {
 }
 
 async function readFollows(db: Db, did: string, signal?: AbortSignal): Promise<void> {
-  await readCollection(db, did, FOLLOW, { signal }, (records) => {
+  await readCollection(db, did, FOLLOW, { signal, enough: FOLLOWS_MAX }, (records) => {
     db.prepare('DELETE FROM follow WHERE follower_did = ?').run(did)
     for (const [rkey, value] of records) putFollow(db, did, rkey, value)
+    dropOldFollows(db, did)
   })
+}
+
+/** Keeps an account's newest follows. Record keys hold the time, so they sort by it. */
+export function dropOldFollows(db: Db, did: string, max = FOLLOWS_MAX): void {
+  db.prepare(
+    `DELETE FROM follow WHERE record_uri IN
+       (SELECT record_uri FROM follow WHERE follower_did = ? ORDER BY record_uri DESC LIMIT -1 OFFSET ?)`,
+  ).run(did, max)
 }
 
 async function readPosts(db: Db, did: string, signal?: AbortSignal): Promise<void> {
@@ -163,28 +178,31 @@ async function readCollection(
   options: ListOptions,
   store: (records: [string, unknown][]) => void,
 ): Promise<void> {
+  const { signal, ...rest } = options
+  const limit = timeLimit(REBUILD_MAX_WAIT_MS, signal)
+  const limited = { maxWaitMs: REBUILD_MAX_WAIT_MS, ...rest, signal: limit.signal }
   ensureAccount(db, did)
   let pdsUrl = getAccount(db, did)!.pds_url
   try {
     // After a failure, look again: the account may have moved.
     if (!pdsUrl || db.prepare('SELECT 1 FROM backfill_failure WHERE did = ? AND collection = ?').get(did, collection)) {
-      setIdentity(db, did, await withRetries(() => resolveIdentity(did), { maxWaitMs: REBUILD_MAX_WAIT_MS, signal: options.signal }))
+      setIdentity(db, did, await withRetries(() => resolveIdentity(did), limited))
       pdsUrl = getAccount(db, did)!.pds_url!
     }
-    const records = await listRecords(pdsUrl, did, collection, { maxWaitMs: REBUILD_MAX_WAIT_MS, ...options })
+    const records = await listRecords(pdsUrl, did, collection, limited)
     db.transaction(() => {
       store([...records].map(([rkey, value]) => [rkey, toRecord(value)]))
       clearFailure(db, did, collection)
       markRead(db, did, collection)
     })()
   } catch (err) {
-    if (options.signal?.aborted) return // stopped, not failed
+    if (signal?.aborted) return // stopped, not failed
     const inactive = isDeletedIdentity(err) ? 'deleted' : pdsUrl ? await inactiveStatus(pdsUrl, did) : null
     if (inactive) {
       setAccountStatus(db, did, inactive)
       clearFailure(db, did, collection)
     } else {
-      recordFailure(db, did, collection, err)
+      recordFailure(db, did, collection, limit.reason(err))
     }
     markRead(db, did, collection)
   }
@@ -233,6 +251,7 @@ export function createCircleIndexer(db: Db, viewerDids: string[], onChange: () =
         put: ({ did, rkey, record }) => {
           if (!viewers.has(did)) return
           const subject = putFollow(db, did, rkey, record)
+          dropOldFollows(db, did)
           if (subject && !followed.has(subject)) changed()
         },
         del: ({ did, uri }) => {

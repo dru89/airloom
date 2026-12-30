@@ -101,7 +101,7 @@ Two SQLite files. `index.db` can be deleted and rebuilt at any time. `auth.db` c
 - Steps only go forward. A file newer than the code, as after switching branches, is refused and left alone.
 - `auth.db` can only ever be migrated. It is copied first, with the same permissions, to `auth.db.before-upgrade.db`. The next start that has nothing to upgrade deletes the copy, since it holds live tokens.
 
-**auth.db**: OAuth state, OAuth sessions keyed by DID, and browser sessions. Browser tokens are stored hashed. Only one process may open it, because an OAuth refresh token works once.
+**auth.db**: OAuth state, OAuth sessions keyed by DID, and browser sessions. Browser tokens are stored hashed. Only one process may open it, because an OAuth refresh token works once. A lock on an empty file beside each database, `auth.db.lock` and `index.db.lock`, enforces this. The system lets go of it even after a crash.
 
 Notes:
 
@@ -124,7 +124,7 @@ The account filter goes in the URL, and the hosted instances refuse one that is 
 **Backfill.** Record the current cursor first, then list, then stream from that cursor so nothing falls in the gap.
 
 1. For the three save collections (bookmark, annotation, Semble card), find repos with `com.atproto.sync.listReposByCollection` on the relay `https://relay1.us-west.bsky.network`, then read each from its own PDS with `com.atproto.repo.listRecords`.
-2. For each signed-in account, read its follows, then each followed account's posts from the last 30 days.
+2. For each signed-in account, read its newest 5,000 follows, then each followed account's posts from the last 30 days.
 
 Step 2 runs whenever someone joins the circle, not just in a rebuild: at sign-in, and on a new follow. `circle_read` records who has been read, so a restart carries on where it stopped. A rebuild reads the circle again too. On 2026-12-26, 740 followed accounts took about 40 seconds. Follows of deleted accounts are common, and show up as failures saying the repo could not be found.
 
@@ -133,6 +133,8 @@ Step 2 runs whenever someone joins the circle, not just in a rebuild: at sign-in
 **Failed repos.** About 5% failed when measured. Try each repo up to three times with increasing delays, then store it in `backfill_failure` and carry on. Do not repeat a request the host rejected with a 4xx. When a host answers 429, wait as long as its `Retry-After` asks: up to 5 minutes in a rebuild, but only 10 seconds elsewhere, because waiting holds up the stream. An account its PDS reports as inactive is not a failure; store its status instead. If the PDS can't say, ask the relay with `com.atproto.sync.getRepoStatus`: "Could not find repo" can mean the account was deleted or that it moved. Believe the relay only when it says deleted, deactivated, suspended or taken down, since its other statuses are about its own trouble keeping up. Ask it one question at a time, and leave it alone for a minute if it doesn't answer: after 31 lookups at once, both of Bluesky's relays stopped accepting connections from here, though their status page showed no trouble. A permanently deleted identity isn't a failure either, though the relay goes on listing it. Drop deleted accounts, as for a delete event.
 
 Retry a stored failure after an hour, doubling with each failure in a row up to a week, and never give up. This happens while the server runs, and a restart doesn't bring it forward. The stream stops for a retry and then resumes from its cursor, so an old listing never overwrites a newer event. Clear a failure on success. Backfill, rebuild and the CLI report all print how many are outstanding, so a rebuild never loses saves silently.
+
+**Limits on reading.** Anyone can run a PDS, so none may hold up the rest. A repo gets 2 minutes, plus one wait its host asks for, and 30 MB for each collection. Going over is a failure like any other. On 2026-12-29 the largest repos took 24 seconds and 9 MB. A round of reading also stops starting on repos after a while: 15 minutes in a rebuild or for the circle, and 5 for retries. What it didn't reach is read later, so the site comes up without it.
 
 **Restart.** Resume from the stored cursor. Bluesky's hosted instances keep only 36 hours, so if the cursor is older, run a rebuild instead. Also rebuild if Jetstream refuses the cursor or says it is beyond the newest event (`FutureCursor`), since the client would then drop every event as already seen. Sequence numbers belong to one Jetstream host, so the cursor's name includes the host, and changing hosts causes a rebuild. The saves cursor is written only when a backfill finishes, so an interrupted one starts over. If only the circle's cursor is bad, only the circle is read again. Archive replay would also work, but it needs an API token and this dataset is small.
 
@@ -244,7 +246,8 @@ The backend holds all OAuth tokens. The browser gets an HTTP-only session cookie
 - For the localhost client the scopes are part of the client's ID, so changing them ends every sign-in at its next token refresh. A sign-in without a scope we need counts as signed out straight away, so people are asked once instead of meeting an error later.
 - State-changing requests must have a matching `Origin` header.
 - Starting a sign-in sets a short-lived cookie that the callback must match, so a link can't sign you in to someone else's account.
-- Sign-ins last 14 days, the atproto spec's limit for public clients. If the account's server ends the session sooner, the browser is signed out too.
+- Sign-ins last 14 days, the atproto spec's limit for public clients. If the account's server ends the session sooner, the browser is signed out too. Once a sign-in has run out in every browser, its tokens are deleted and its follows are no longer read.
+- One address can make 600 API requests a minute and start 20 sign-ins in 10 minutes. After that the answer is 429 with `Retry-After`. The addresses in one IPv6 /64 count as one. Counts are kept in memory.
 
 ### Signing in
 

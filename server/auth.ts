@@ -51,6 +51,9 @@ export function createAuth(db: Database, options: AuthOptions = {}) {
     },
   })
 
+  /** Sign-ins being finished, whose OAuth session has no browser yet. */
+  let finishing = 0
+
   return {
     /**
      * Starts a sign-in. Send the browser to `url`, and keep `ticket` in that browser: the
@@ -71,16 +74,20 @@ export function createAuth(db: Database, options: AuthOptions = {}) {
       const stored = state === null ? null : db.prepare<[string], string>('SELECT value FROM oauth_state WHERE key = ?').pluck().get(state)
       // Checked before the code is exchanged, so a stranger's sign-in never completes.
       if (!stored || !ticket || JSON.parse(stored).appState !== ticket) throw new Error('This sign-in was not started in this browser')
-      const { session } = await client.callback(params).catch((err: unknown) => {
-        if (err instanceof OAuthCallbackError && err.params.get('error') === 'access_denied') throw new SignInCancelledError()
-        throw err
-      })
-      if (!canUpdateSaves((await session.getTokenInfo(false)).scope)) throw new Error('The account’s server did not grant what was asked for')
-      const token = randomToken()
-      const expiresAt = new Date(Date.now() + SESSION_DAYS * 86_400_000).toISOString()
-      db.prepare('DELETE FROM browser_session WHERE expires_at < ?').run(new Date().toISOString())
-      db.prepare('INSERT INTO browser_session VALUES (?, ?, ?)').run(hash(token), session.did, expiresAt)
-      return { did: session.did, token }
+      finishing++
+      try {
+        const { session } = await client.callback(params).catch((err: unknown) => {
+          if (err instanceof OAuthCallbackError && err.params.get('error') === 'access_denied') throw new SignInCancelledError()
+          throw err
+        })
+        if (!canUpdateSaves((await session.getTokenInfo(false)).scope)) throw new Error('The account’s server did not grant what was asked for')
+        const token = randomToken()
+        const expiresAt = new Date(Date.now() + SESSION_DAYS * 86_400_000).toISOString()
+        db.prepare('INSERT INTO browser_session VALUES (?, ?, ?)').run(hash(token), session.did, expiresAt)
+        return { did: session.did, token }
+      } finally {
+        finishing--
+      }
     },
 
     /**
@@ -104,8 +111,18 @@ export function createAuth(db: Database, options: AuthOptions = {}) {
         .pluck()
         .get(hash(token))
       if (!did) return
-      const elsewhere = db.prepare('SELECT 1 FROM browser_session WHERE did = ?').get(did)
+      const elsewhere = db.prepare('SELECT 1 FROM browser_session WHERE did = ? AND expires_at > ?').get(did, new Date().toISOString())
       if (!elsewhere) await client.revoke(did)
+    },
+
+    /**
+     * Forgets sign-ins that have run out, and tokens no browser can use any more. Those have ended
+     * too, as both last as long. Returns whether any account is no longer signed in.
+     */
+    endExpired(): boolean {
+      if (finishing > 0) return false // the next check will do
+      db.prepare('DELETE FROM browser_session WHERE expires_at <= ?').run(new Date().toISOString())
+      return db.prepare('DELETE FROM oauth_session WHERE did NOT IN (SELECT did FROM browser_session)').run().changes > 0
     },
 
     /** For server/repo.ts only, which checks the allowlist first. */
@@ -116,7 +133,10 @@ export function createAuth(db: Database, options: AuthOptions = {}) {
 }
 
 export function signedInDids(db: Database): string[] {
-  return db.prepare<[], string>('SELECT did FROM oauth_session').pluck().all()
+  return db
+    .prepare<[string], string>('SELECT did FROM oauth_session WHERE did IN (SELECT did FROM browser_session WHERE expires_at > ?)')
+    .pluck()
+    .all(new Date().toISOString())
 }
 
 function canUpdateSaves(scope: string | null): boolean {

@@ -177,6 +177,7 @@ export interface ErrorResponse {
     | 'writes_not_allowed'
     | 'wrong_origin'
     | 'upstream_failed'
+    | 'too_many_requests'
     | 'internal'
   message: string
 }

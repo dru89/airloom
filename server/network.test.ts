@@ -34,11 +34,13 @@ process.env.RELAY_URL = RELAY
 /** Handlers by host. Each gets the request URL and returns JSON, or throws. */
 let hosts: Record<string, (url: URL) => unknown>
 let txtRecords: Record<string, string[][]>
-const answer = async (input: string) => {
+const answer = async (input: string, budget?: realFetch.ByteBudget) => {
   const url = new URL(input)
   const handler = hosts[url.host]
   if (!handler) throw new Error(`Test network has no ${url.host}`)
-  return handler(url)
+  const body = await handler(url)
+  if (budget) budget.bytesLeft -= JSON.stringify(body).length
+  return body
 }
 mock.module('./guarded-fetch.ts', {
   exports: {
@@ -61,7 +63,8 @@ mock.method(console, 'log', () => {})
 mock.method(console, 'warn', () => {})
 
 const { hasDueFailures, rebuild, rebuildReason, recordFailure, refreshIncompleteIdentities, retryFailures, syncRepo } = await import('./backfill.ts')
-const { Circle, FOLLOW } = await import('./circle.ts')
+const { Circle, dropOldFollows, FOLLOW, readCircle } = await import('./circle.ts')
+const { REBUILD_MAX_WAIT_MS } = await import('./config.ts')
 const { CIRCLE_STREAM, loadCursor, SAVES_STREAM, saveCursor } = await import('./cursor.ts')
 const { openIndex } = await import('./db.ts')
 const { isDeletedIdentity, resolveIdentity } = await import('./identity.ts')
@@ -196,6 +199,42 @@ test('a rebuild carries on past a repo it cannot read, and a retry clears the fa
   await retryFailures(db)
   assert.equal(uris(db).length, 4)
   assert.deepEqual(failures(db), [])
+  db.close()
+})
+
+test('a rebuild gives up on a host that never finishes or sends too much, and reads the rest', async () => {
+  sendTip()
+  let pages = 0
+  const endless = (filler: string) => async (url: URL) => {
+    if (url.pathname.endsWith('getRepoStatus')) return { active: true }
+    if (url.searchParams.get('repo') !== BOB) return pds(url)
+    await new Promise((resolve) => setTimeout(resolve, 1))
+    return { records: [{ uri: `at://${BOB}/${CARD}/b${pages++}`, value: { filler } }], cursor: String(pages) }
+  }
+  const error = (db: Db) => db.prepare<[], string>('SELECT error FROM backfill_failure').pluck().all()
+
+  hosts['pds.example'] = endless('x'.repeat(5_000_000))
+  let db = await rebuild()
+  assert.deepEqual([uris(db).length, failures(db), error(db)], [3, [BOB], [`More than 30 MB of ${CARD}`]])
+  assert.equal(pages, 6)
+  db.close()
+
+  hosts['pds.example'] = endless('')
+  // Leaves 100 ms, as the wait a host may ask for comes on top.
+  db = await rebuild({ readMs: 100 - REBUILD_MAX_WAIT_MS })
+  assert.deepEqual([uris(db).length, failures(db)], [3, [BOB]])
+  assert.match(error(db)[0]!, /^Took over 0.1 seconds/)
+  db.close()
+})
+
+test('a rebuild that runs out of time leaves the rest for later', async () => {
+  sendTip()
+  const db = await rebuild({ roundMs: 0 })
+  assert.equal(rebuildReason(db), null)
+  assert.deepEqual([uris(db), new Set(failures(db))], [[], new Set([ALICE, BOB])])
+  passTime(db)
+  await retryFailures(db)
+  assert.deepEqual([uris(db).length, failures(db)], [4, []])
   db.close()
 })
 
@@ -519,6 +558,25 @@ test('the circle reads an account again when it returns, or when Jetstream loses
   sockets[1]!.send(frame('sync', { seq: 502, did: BOB, time: CREATED, sync: { did: BOB, rev: '3n5jn4iw7lb2p' } }))
   await until(() => shared(db)[0] === 'https://example.com/3')
   assert.equal(shared(db).length, 1)
+})
+
+test('the circle puts off accounts it has no time for', async () => {
+  repos[ALICE]![FOLLOW] = { f1: follow(BOB) }
+  repos[BOB]![POST] = { p1: post('https://example.com/bob') }
+  const db = openIndex(':memory:')
+  await readCircle(db, [ALICE], undefined, 0)
+  assert.deepEqual(db.prepare('SELECT did, collection FROM backfill_failure').all(), [{ did: ALICE, collection: FOLLOW }])
+  assert.equal(db.prepare('SELECT count(*) FROM circle_read').pluck().get(), 1)
+})
+
+test('keeps only the newest follows of someone who follows a great many', () => {
+  const db = openIndex(':memory:')
+  const add = db.prepare('INSERT INTO follow VALUES (?, ?, ?)')
+  for (const rkey of ['3a', '3c', '3b']) add.run(`at://${ALICE}/${FOLLOW}/${rkey}`, ALICE, `did:plc:${rkey}`)
+  add.run(`at://${BOB}/${FOLLOW}/3a`, BOB, 'did:plc:3a')
+  dropOldFollows(db, ALICE, 2)
+  assert.deepEqual(db.prepare('SELECT subject_did FROM follow WHERE follower_did = ? ORDER BY 1').pluck().all(ALICE), ['did:plc:3b', 'did:plc:3c'])
+  assert.equal(db.prepare('SELECT count(*) FROM follow WHERE follower_did = ?').pluck().get(BOB), 1)
 })
 
 test('the circle records accounts it can’t read, tries them again when due, and hides inactive ones', async (t) => {
