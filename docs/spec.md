@@ -258,7 +258,7 @@ There is no separate sign-in page. Pressing "Sign in", or Save while signed out,
 
 Signing in returns to the same page. Someone who pressed Save comes back with that link picked out, but it isn't saved for them, because a save is public and they should press the button themselves. A sign-in that fails returns to the same place and says so. The server keeps the page to return to in a short-lived cookie, and accepts only paths on Strandline itself, so a sign-in can't be used to send someone to another site.
 
-**Write allowlist.** `WRITE_ALLOWLIST` lists the DIDs the server may write to, and defaults to empty. All writes go through one function that checks it. During development it holds only a test account. An account off the list can sign in and look, and the page says it can't save yet. `ANYONE_CAN_SAVE` lets every account save. The server refuses to start with it unless its address is HTTPS, so a copy on someone's own machine can't turn it on by accident.
+**Write allowlist.** `WRITE_ALLOWLIST` lists the DIDs the server may write to, and defaults to empty. All writes go through one function that checks it. During development it holds only a test account. An account off the list can sign in and look, and the page says it can't save yet. `ANYONE_CAN_SAVE` lets every account that can sign in save, and is on at strandline.link since 2026-12-29. The server refuses to start with it unless its address is HTTPS, so a copy on someone's own machine can't turn it on by accident.
 
 ### Who gets in
 
