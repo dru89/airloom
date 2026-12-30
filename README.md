@@ -95,7 +95,7 @@ The live site also has a dashboard in Fly's Grafana. To add it, open https://fly
 
 [docs/runbook.md](docs/runbook.md) has the commands for running the live site: requests from people, spam and outages.
 
-Strandline runs on [Fly.io](https://fly.io), as `fly.toml` describes. Pushing to `main` deploys it once the checks pass, unless only Markdown files changed. To set it up from nothing, with [flyctl](https://fly.io/docs/flyctl/install/) installed:
+Strandline runs on [Fly.io](https://fly.io), as `fly.toml` describes. Pushing to `main` deploys it once the checks pass, unless only Markdown files or `docs/` changed. To set it up from nothing, with [flyctl](https://fly.io/docs/flyctl/install/) installed:
 
     fly auth login
     fly apps create strandline
