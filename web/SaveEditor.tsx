@@ -13,6 +13,8 @@ const roomBeside = (chosen: string[]) => Math.max(TAGS_SHOWN - chosen.length, OT
 const GAP = 8
 const EDGE = 16
 
+const AND = new Intl.ListFormat('en-US')
+
 /** The open editor, if there is one. A page needs this once, whatever opens it. */
 export function SaveEditor({ saving: { editing, canWrite, finishEditing } }: { saving: Saving }) {
   return editing && <Editor editing={editing} canWrite={canWrite ?? false} onFinish={finishEditing} />
@@ -36,7 +38,8 @@ function Editor({ editing: { save, count, allTags, opener, inYourSaves }, canWri
   const [newTag, setNewTag] = useState('')
   const [offered, setOffered] = useState(() => [...save.tags, ...allTags.map(({ name }) => name).filter((name) => !save.tags.includes(name)).slice(0, roomBeside(save.tags))])
   const [busy, setBusy] = useState(false)
-  const [confirming, setConfirming] = useState(false)
+  /** Whether to ask before removing. Null until it has been asked once. */
+  const [isAsking, setIsAsking] = useState<boolean>()
   const [message, setMessage] = useState<string | null>(null)
 
   useLayoutEffect(() => {
@@ -67,7 +70,8 @@ function Editor({ editing: { save, count, allTags, opener, inYourSaves }, canWri
     ...((tags.length !== save.tags.length || tags.some((tag) => !save.tags.includes(tag))) && { tags }),
   }
   const isChanged = Object.keys(request).length > 0
-  const hasWords = Boolean(save.saverNote || save.saverTitle || save.tags.length > 0)
+  /** What goes with the save, and wouldn't come back by saving the link again. */
+  const words = [...(save.saverNote ? ['note'] : []), ...(save.saverTitle ? ['title'] : []), ...(save.tags.length > 0 ? [save.tags.length > 1 ? 'tags' : 'tag'] : [])]
 
   function finish(did: Parameters<typeof onFinish>[0]) {
     dialog.current?.close()
@@ -117,10 +121,7 @@ function Editor({ editing: { save, count, allTags, opener, inYourSaves }, canWri
     addTyped()
   }
 
-  function remove() {
-    if (hasWords && !confirming) setConfirming(true)
-    else void run(() => call('DELETE', `/api/saves/${save.rkey}`), 'removed')
-  }
+  const remove = () => void run(() => call('DELETE', `/api/saves/${save.rkey}`), 'removed')
 
   const tagButton = (tag: string) => (
     <button key={tag} type="button" aria-pressed={tags.includes(tag)} onClick={() => toggle(tag)}>
@@ -136,74 +137,96 @@ function Editor({ editing: { save, count, allTags, opener, inYourSaves }, canWri
       aria-labelledby="editor-title"
       onCancel={(event) => {
         event.preventDefault()
-        if (!busy) finish('nothing')
+        if (busy) return
+        if (isAsking) setIsAsking(false)
+        else finish('nothing')
       }}
+      // A browser may close it without asking when Back or Escape is pressed twice.
+      onClose={() => onFinish('nothing')}
       // Pressing outside closes it, unless that would lose something.
       onClick={(event) => event.target === dialog.current && !busy && !(canEdit && isChanged) && finish('nothing')}
     >
       <form onSubmit={submit}>
-        <h2 id="editor-title">{save.saverTitle ?? save.pageTitle ?? withoutScheme(save.url)}</h2>
-        <p className="hint">
-          {hostOf(save.url)}, saved {new Date(save.savedAt).toLocaleDateString([], { dateStyle: 'medium' })}
-          {count > 1 && !inYourSaves && <>. You saved this {count} times, and this is {save.source === 'community' ? 'the latest' : 'one of them'}. <a className="text" href="/saves">See them all</a></>}
-        </p>
-        {canEdit ? (
-          <>
-            <label>
-              Why keep it?
-              <textarea name="note" rows={3} value={note} onChange={(event) => setNote(event.target.value)} />
-            </label>
-            <div role="group" aria-labelledby="editor-tags">
-              <span id="editor-tags" className="label">Tags</span>
-              <input
-                ref={field}
-                aria-label="Find or add a tag"
-                placeholder="Find or add a tag"
-                autoCapitalize="none"
-                autoComplete="off"
-                enterKeyHint="done"
-                value={newTag}
-                onChange={(event) => setNewTag(event.target.value)}
-                onKeyDown={addOnKey}
-              />
-              <div ref={tagList} className="tags">
-                {(typed ? matches : offered).map(tagButton)}
-                {hidden > 0 && <span className="hint">{hidden} more</span>}
-                {typed && !existing(newTag.trim()) && <button type="button" className="add" onClick={addTyped}><span>+ Add “{newTag.trim()}”</span></button>}
-                {typed && tags.map(tagButton)}
+        <div className="fields" inert={isAsking}>
+          <h2 id="editor-title">{save.saverTitle ?? save.pageTitle ?? withoutScheme(save.url)}</h2>
+          <p className="hint">
+            {hostOf(save.url)}, saved {new Date(save.savedAt).toLocaleDateString([], { dateStyle: 'medium' })}
+            {count > 1 && !inYourSaves && <>. You saved this {count} times, and this is {save.source === 'community' ? 'the latest' : 'one of them'}. <a className="text" href="/saves">See them all</a></>}
+          </p>
+          {canEdit ? (
+            <>
+              <label>
+                Why keep it?
+                <textarea name="note" rows={3} value={note} onChange={(event) => setNote(event.target.value)} />
+              </label>
+              <div role="group" aria-labelledby="editor-tags">
+                <span id="editor-tags" className="label">Tags</span>
+                <input
+                  ref={field}
+                  aria-label="Find or add a tag"
+                  placeholder="Find or add a tag"
+                  autoCapitalize="none"
+                  autoComplete="off"
+                  enterKeyHint="done"
+                  value={newTag}
+                  onChange={(event) => setNewTag(event.target.value)}
+                  onKeyDown={addOnKey}
+                />
+                <div ref={tagList} className="tags">
+                  {(typed ? matches : offered).map(tagButton)}
+                  {hidden > 0 && <span className="hint">{hidden} more</span>}
+                  {typed && !existing(newTag.trim()) && <button type="button" className="add" onClick={addTyped}><span>+ Add “{newTag.trim()}”</span></button>}
+                  {typed && tags.map(tagButton)}
+                </div>
               </div>
+              {inYourSaves && (
+                <label>
+                  Title
+                  <input name="title" autoComplete="off" value={title} placeholder={save.pageTitle ?? ''} onChange={(event) => setTitle(event.target.value)} />
+                </label>
+              )}
+              {inYourSaves && save.saverDescription && (
+                <label>
+                  Description
+                  <textarea name="description" rows={2} value={description} onChange={(event) => setDescription(event.target.value)} />
+                </label>
+              )}
+            </>
+          ) : (
+            <>
+              {save.saverNote && <p className="said">{save.saverNote}</p>}
+              <p className="hint">
+                {save.source === 'semble' ? (
+                  <>You saved this on Semble, so that’s where to change it. <a className="text" href={`https://semble.so/url?${new URLSearchParams({ id: save.url })}`}>Open in Semble</a></>
+                ) : (
+                  <>Strandline isn’t allowed to change this account’s saves. <a className="text" href="/saves">See why</a></>
+                )}
+              </p>
+            </>
+          )}
+        </div>
+        {message && <p role="alert">{message}</p>}
+        {isAsking ? (
+          <div role="group" aria-labelledby="remove-question" aria-describedby="remove-words">
+            <p id="remove-words" className="hint">Your {AND.format(words)} will be deleted too.</p>
+            {/* Neither button is where "Remove save" was, so pressing that twice removes nothing. */}
+            <div className="finish">
+              <strong id="remove-question">Remove save?</strong>
+              <button type="button" className="pill" autoFocus disabled={busy} onClick={() => setIsAsking(false)}>Keep it</button>
+              <button type="button" className="pill danger" disabled={busy} onClick={remove}>{busy ? 'Removing…' : 'Remove'}</button>
             </div>
-            {inYourSaves && (
-              <label>
-                Title
-                <input name="title" autoComplete="off" value={title} placeholder={save.pageTitle ?? ''} onChange={(event) => setTitle(event.target.value)} />
-              </label>
-            )}
-            {inYourSaves && save.saverDescription && (
-              <label>
-                Description
-                <textarea name="description" rows={2} value={description} onChange={(event) => setDescription(event.target.value)} />
-              </label>
-            )}
-            <p className="hint">{inYourSaves ? 'Anyone can see all of this.' : 'Anyone can see your notes and tags.'}</p>
-          </>
+          </div>
         ) : (
           <>
-            {save.saverNote && <p className="said">{save.saverNote}</p>}
-            <p className="hint">
-              {save.source === 'semble' ? (
-                <>You saved this on Semble, so that’s where to change it. <a className="text" href={`https://semble.so/url?${new URLSearchParams({ id: save.url })}`}>Open in Semble</a></>
-              ) : (
-                <>Strandline isn’t allowed to change this account’s saves. <a className="text" href="/saves">See why</a></>
+            {canEdit && <p className="hint">{inYourSaves ? 'Anyone can see all of this.' : 'Anyone can see your notes and tags.'}</p>}
+            <div className="finish">
+              {canEdit && (
+                <button type="button" className="text" autoFocus={isAsking === false} disabled={busy} onClick={words.length > 0 ? () => setIsAsking(true) : remove}>Remove save</button>
               )}
-            </p>
+              <button className="pill primary" disabled={busy}>{busy ? 'Saving…' : 'Done'}</button>
+            </div>
           </>
         )}
-        {message && <p role="alert">{message}</p>}
-        <div className="finish">
-          {canEdit && <button type="button" className="text" disabled={busy} onClick={remove}>{confirming ? 'Remove save, note and tags?' : 'Remove save'}</button>}
-          <button className="pill primary" disabled={busy}>{busy ? 'Saving…' : 'Done'}</button>
-        </div>
       </form>
     </dialog>
   )
