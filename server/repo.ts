@@ -1,6 +1,7 @@
 import { Client, XrpcResponseError } from '@atproto/lex'
 import type { Auth } from './auth.ts'
-import { WRITE_ALLOWLIST } from './config.ts'
+import { WRITE_LIST } from './config.ts'
+import type { WriteList } from './settings.ts'
 
 export class WriteNotAllowedError extends Error {}
 
@@ -8,8 +9,8 @@ export class WriteNotAllowedError extends Error {}
  * Opens an account's repo for writing. Every write goes through here, because records are real
  * and public even when Strandline runs on localhost.
  */
-export async function openRepo(auth: Auth, did: string, allowlist = WRITE_ALLOWLIST): Promise<Client> {
-  if (!allowlist.has(did)) throw new WriteNotAllowedError(`${did} is not in WRITE_ALLOWLIST`)
+export async function openRepo(auth: Auth, did: string, allowlist: WriteList = WRITE_LIST): Promise<Client> {
+  if (!allowlist.has(did)) throw new WriteNotAllowedError(`${did} may not be written to`)
   return new Client(await auth.oauthSession(did))
 }
 

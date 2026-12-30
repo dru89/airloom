@@ -2,33 +2,39 @@ import { XrpcError } from '@atproto/lex'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { type Context, Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
+import { compress } from 'hono/compress'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { secureHeaders } from 'hono/secure-headers'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type {
-  AccountResponse, DomainResponse, EditSaveRequest, ErrorResponse, FeedResponse, Me, NewSaveRequest, PopularResponse, SavesResponse,
+  AccountResponse, DomainResponse, EditSaveRequest, ErrorResponse, FeedResponse, HealthResponse, Me, NewSaveRequest, PopularResponse, SavesResponse,
   SignInRequest, SignInResponse, TagsResponse,
 } from '../shared/api.ts'
 import { ensureAccount, findAccount, getAccount } from './accounts.ts'
 import { type Auth, SignInCancelledError, UnknownHandleError } from './auth.ts'
 import type { AvatarFetcher } from './avatars.ts'
 import { refreshIdentity } from './backfill.ts'
-import { API_LIMIT, AVATAR_HOST, HOST, ORIGIN, POPULAR_WINDOW_DAYS, PORT, SESSION_DAYS, SIGN_IN_LIMIT, TITLE_WAIT_MS, WRITE_ALLOWLIST } from './config.ts'
+import {
+  API_LIMIT, AVATAR_HOST, HEALTHY_CURSOR_MS, IS_HOSTED, ORIGIN, POPULAR_WINDOW_DAYS, SESSION_DAYS, SIGN_IN_LIMIT, TITLE_WAIT_MS, WRITE_LIST,
+} from './config.ts'
+import { loadCursor, SAVES_STREAM } from './cursor.ts'
 import type { Db } from './db.ts'
 import { parseDomain } from './domain.ts'
 import { countLinks, type FeedPage, foldedLinks, follows, friendsFeed, listLinks, readingProgress } from './feed.ts'
 import { normalizeUrl } from './normalize-url.ts'
+import { JWKS_PATH, METADATA_PATH } from './oauth-client.ts'
 import type { PageFetcher } from './pages.ts'
 import { popularLinks } from './popular.ts'
 import { RateLimit, visitorAt } from './rate-limit.ts'
 import { openRepo, WriteNotAllowedError } from './repo.ts'
+import type { WriteList } from './settings.ts'
 import { countSaves, createSave, deleteSave, editSave, InvalidSaveError, listSaves, listTags, SaveNotFoundError } from './saves.ts'
 
 const SESSION_COOKIE = 'strandline_session'
 const SIGN_IN_COOKIE = 'strandline_sign_in'
 /** Where to go after signing in. */
 const RETURN_COOKIE = 'strandline_return'
-const COOKIE = { httpOnly: true, sameSite: 'Lax', path: '/' } as const
+const COOKIE = { httpOnly: true, sameSite: 'Lax', path: '/', secure: IS_HOSTED } as const
 
 class ApiError extends Error {
   status: ContentfulStatusCode
@@ -51,24 +57,38 @@ export interface AppOptions {
   addressOf?: (c: Context) => string | undefined
   /** Called after an account signs in or out. */
   onViewersChanged?: () => void
-  allowlist?: ReadonlySet<string>
+  allowlist?: WriteList
   lookUpAccount?: typeof refreshIdentity
 }
 
-export function createApp({ getDb, pages, auth, avatars, addressOf, onViewersChanged = () => {}, allowlist = WRITE_ALLOWLIST, lookUpAccount = refreshIdentity }: AppOptions): Hono {
+export function createApp({ getDb, pages, auth, avatars, addressOf, onViewersChanged = () => {}, allowlist = WRITE_LIST, lookUpAccount = refreshIdentity }: AppOptions): Hono {
   const app = new Hono()
   app.use(
     secureHeaders({
       // React sets style attributes from script, which style-src does not cover.
       contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", AVATAR_HOST], baseUri: ["'none'"], frameAncestors: ["'none'"] },
       referrerPolicy: 'no-referrer',
-      strictTransportSecurity: false,
+      strictTransportSecurity: IS_HOSTED && 'max-age=31536000',
     }),
   )
+  app.use(compress())
+  // First, as whatever checks this may use another host name, and must never be refused for asking often.
+  app.get('/api/health', (c) => {
+    const db = getDb()
+    if (!db) return c.json<HealthResponse>({ status: 'rebuilding', cursorAgeSeconds: null })
+    const cursor = loadCursor(db, SAVES_STREAM)
+    const ageMs = cursor ? Date.now() - Date.parse(cursor.updated_at) : Infinity
+    const isHealthy = ageMs <= HEALTHY_CURSOR_MS
+    return c.json<HealthResponse>(
+      { status: isHealthy ? 'ok' : 'stream_stopped', cursorAgeSeconds: cursor ? Math.round(ageMs / 1_000) : null },
+      isHealthy ? 200 : 503,
+    )
+  })
   app.use(async (c, next) => {
-    // The cookie would be set on 127.0.0.1 and never sent to localhost.
+    // Cookies belong to one host. Here that is 127.0.0.1 and not localhost, and hosted it is one domain.
     const url = new URL(c.req.url)
-    if (url.hostname === 'localhost' && c.req.method === 'GET') return c.redirect(`http://${HOST}:${PORT}${url.pathname}${url.search}`)
+    const isElsewhere = IS_HOSTED ? url.host !== new URL(ORIGIN).host : url.hostname === 'localhost'
+    if (isElsewhere && c.req.method === 'GET') return c.redirect(ORIGIN + url.pathname + url.search)
     await next()
   })
   const limitedTo = ({ max, windowMs }: typeof API_LIMIT) => {
@@ -307,11 +327,18 @@ export function createApp({ getDb, pages, auth, avatars, addressOf, onViewersCha
     return c.body(null, 204)
   })
 
+  if (IS_HOSTED) {
+    app.get(METADATA_PATH, (c) => c.json(auth.published.metadata))
+    app.get(JWKS_PATH, (c) => c.json(auth.published.jwks))
+  }
+
   app.all('/api/*', () => {
     throw new ApiError(404, 'not_found', 'No such route')
   })
-  for (const page of ['/saves', '/friends', '/domain/:domain', '/account/:account']) app.get(page, serveStatic({ path: './dist/index.html' }))
-  app.use(serveStatic({ root: './dist' }))
+  for (const page of ['/saves', '/friends', '/domain/:domain', '/account/:account']) app.get(page, serveStatic({ path: './dist/index.html', onFound: revalidate }))
+  // Their names change with their contents.
+  app.use('/assets/*', serveStatic({ root: './dist', onFound: (_, c) => c.header('cache-control', 'public, max-age=31536000, immutable') }))
+  app.use(serveStatic({ root: './dist', onFound: revalidate }))
 
   app.onError((err, c) => {
     const { status, code, message } = toApiError(err, () => {
@@ -324,10 +351,15 @@ export function createApp({ getDb, pages, auth, avatars, addressOf, onViewersCha
   return app
 }
 
+/** The page names the current assets, so an old copy would ask for ones that are gone. */
+function revalidate(_path: string, c: Context): void {
+  c.header('cache-control', 'no-cache')
+}
+
 function toApiError(err: unknown, sessionEnded: () => boolean): ApiError {
   if (err instanceof ApiError) return err
   if (err instanceof WriteNotAllowedError) {
-    return new ApiError(403, 'writes_not_allowed', 'Strandline is not allowed to write to this account. Add its DID to WRITE_ALLOWLIST.')
+    return new ApiError(403, 'writes_not_allowed', 'Strandline can’t save to this account yet.')
   }
   if (err instanceof InvalidSaveError) return new ApiError(400, 'invalid_request', err.message)
   if (err instanceof SaveNotFoundError) return new ApiError(404, 'not_found', err.message)
@@ -336,7 +368,7 @@ function toApiError(err: unknown, sessionEnded: () => boolean): ApiError {
   if (err instanceof XrpcError) {
     return new ApiError(502, 'upstream_failed', 'Your account’s server did not accept that. Try again in a moment.')
   }
-  return new ApiError(500, 'internal', 'Something went wrong in Strandline. The terminal has the details.')
+  return new ApiError(500, 'internal', 'Something went wrong in Strandline. Try again in a moment.')
 }
 
 type FieldType = 'string' | 'string?' | 'strings'

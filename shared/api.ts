@@ -167,6 +167,12 @@ export interface EditSaveRequest {
   tags?: string[]
 }
 
+export interface HealthResponse {
+  /** `stream_stopped` comes with a 503. A rebuild is normal, and ends by itself. */
+  status: 'ok' | 'rebuilding' | 'stream_stopped'
+  cursorAgeSeconds: number | null
+}
+
 export interface ErrorResponse {
   error:
     | 'index_not_ready'

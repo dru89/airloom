@@ -10,6 +10,7 @@
     "start": "vite build && node --env-file-if-exists=.env server/main.ts",
     "dev": "vite",
     "rebuild": "node server/main.ts --rebuild-only",
+    "oauth-key": "node server/oauth-key.ts",
     "cli": "node server/cli.ts",
     "lexicons": "lex build --clear --lexicons ./lexicons --out ./shared/lexicons --import-ext .ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p web",
@@ -17,6 +18,7 @@
     "lint": "oxlint"
   },
   "dependencies": {
+    "@atproto/jwk-jose": "^0.3.0",
     "@atproto/lex": "^0.8.5",
     "@atproto/oauth-client-node": "^0.7.0",
     "@atproto/oauth-types": "^0.9.1",

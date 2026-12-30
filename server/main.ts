@@ -7,7 +7,7 @@ import { createAuth, signedInDids } from './auth.ts'
 import { openAuthDb, openAuthDbReadonly } from './auth-db.ts'
 import { rebuild, rebuildReason, refreshIncompleteIdentities, retryFailures } from './backfill.ts'
 import { Circle, readCircle, restartCircle } from './circle.ts'
-import { AUTH_DB, HOST, INDEX_DB, ORIGIN, PORT, SESSION_CHECK_MS, WRITE_ALLOWLIST } from './config.ts'
+import { AUTH_DB, CAN_WRITE_TO, CLIENT_IP_HEADER, INDEX_DB, LISTEN_HOST, ORIGIN, PORT, SESSION_CHECK_MS } from './config.ts'
 import { loadCursor, SAVES_STREAM } from './cursor.ts'
 import { type Db, openIndex } from './db.ts'
 import { guardedFetch } from './guarded-fetch.ts'
@@ -29,14 +29,14 @@ async function serveApp() {
     pages,
     auth,
     avatars: new AvatarFetcher(),
-    addressOf: (c) => getConnInfo(c).remote.address,
+    addressOf: (c) => (CLIENT_IP_HEADER && c.req.header(CLIENT_IP_HEADER)) || getConnInfo(c).remote.address,
     onViewersChanged: () => circle.changed(),
   })
   const server = createAdaptorServer({ fetch: app.fetch })
-  server.listen(PORT, HOST)
+  server.listen(PORT, LISTEN_HOST)
   await once(server, 'listening') // rejects if the port is taken
   console.log(`Open ${ORIGIN}`)
-  console.log(WRITE_ALLOWLIST.size ? `Can write to ${[...WRITE_ALLOWLIST].join(', ')}` : 'WRITE_ALLOWLIST is empty, so nothing can be saved')
+  console.log(CAN_WRITE_TO ? `Can write to ${CAN_WRITE_TO}` : 'WRITE_ALLOWLIST is empty, so nothing can be saved')
   return { server, circle }
 }
 

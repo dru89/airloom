@@ -1,0 +1,50 @@
+// Settings from the environment. With none, the server is for this machine alone.
+
+/** Accounts Strandline may write to. */
+export type WriteList = Pick<ReadonlySet<string>, 'has'>
+
+const ANYONE: WriteList = { has: () => true }
+
+export function readSettings(env: Record<string, string | undefined>) {
+  const port = Number(env.PORT ?? 3000)
+  // Not localhost: a cookie set on one is not sent to the other.
+  const origin = parseOrigin(env.PUBLIC_URL || `http://127.0.0.1:${port}`)
+  const isHosted = origin.startsWith('https:')
+  const allowlist = parseAllowlist(env.WRITE_ALLOWLIST ?? '')
+  const anyoneCanSave = parseSwitch('ANYONE_CAN_SAVE', env.ANYONE_CAN_SAVE)
+  // Records are public, so a copy on someone's own machine must never write for just anyone.
+  if (anyoneCanSave && !isHosted) throw new Error('ANYONE_CAN_SAVE is only for a server whose PUBLIC_URL starts with https://')
+  if (isHosted && !env.OAUTH_PRIVATE_KEY) throw new Error('A server with an https:// PUBLIC_URL needs OAUTH_PRIVATE_KEY. Make one with: npm run oauth-key')
+  return {
+    port,
+    origin,
+    isHosted,
+    listenHost: env.LISTEN_HOST || '127.0.0.1',
+    oauthPrivateKey: isHosted ? env.OAUTH_PRIVATE_KEY! : null,
+    clientIpHeader: env.CLIENT_IP_HEADER || null,
+    writeList: anyoneCanSave ? ANYONE : allowlist,
+    canWriteTo: anyoneCanSave ? 'anyone' : [...allowlist].join(', '),
+  }
+}
+
+/** An address with nothing after the host. OAuth accepts plain HTTP only on this machine. */
+function parseOrigin(value: string): string {
+  const url = URL.parse(value)
+  const isAllowed = url?.protocol === 'https:' || (url?.protocol === 'http:' && url.hostname === '127.0.0.1')
+  if (!url || !isAllowed || url.href !== `${url.origin}/`) {
+    throw new Error(`PUBLIC_URL takes an address such as https://example.com, or http://127.0.0.1:3000 on your own machine, not "${value}"`)
+  }
+  return url.origin
+}
+
+function parseSwitch(name: string, value = ''): boolean {
+  if (!['', 'true', 'false'].includes(value)) throw new Error(`${name} takes true or false, not "${value}"`)
+  return value === 'true'
+}
+
+export function parseAllowlist(value: string): ReadonlySet<string> {
+  const dids = value.split(',').map((did) => did.trim()).filter(Boolean)
+  const bad = dids.find((did) => !/^did:(plc|web):\S+$/.test(did))
+  if (bad) throw new Error(`WRITE_ALLOWLIST takes DIDs separated by commas, not "${bad}"`)
+  return new Set(dids)
+}

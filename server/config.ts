@@ -1,3 +1,5 @@
+import { readSettings } from './settings.ts'
+
 export const INDEX_DB = process.env.INDEX_DB ?? 'index.db'
 export const AUTH_DB = process.env.AUTH_DB ?? 'auth.db'
 
@@ -44,18 +46,32 @@ export const FAILURE_CHECK_MS = 60_000
 /** How long to leave the relay alone after it doesn't answer. */
 export const RELAY_REST_MS = 60_000
 
-/** Only this machine can reach the server. */
-export const HOST = '127.0.0.1'
-export const PORT = Number(process.env.PORT ?? 3000)
-
-/** Where the app is opened. Not localhost: a cookie set on one is not sent to the other. */
-export const ORIGIN = `http://${HOST}:${PORT}`
-
+const settings = readSettings(process.env)
+/** The network address to listen on. By default only this machine can reach the server. */
+export const LISTEN_HOST = settings.listenHost
+export const PORT = settings.port
+/** Where people open the app. */
+export const ORIGIN = settings.origin
+/** Whether this is a public server rather than a copy on someone's own machine. */
+export const IS_HOSTED = settings.isHosted
+export const OAUTH_PRIVATE_KEY = settings.oauthPrivateKey
+/** The header in which a proxy gives the visitor's address. Anyone can send it if there is no proxy. */
+export const CLIENT_IP_HEADER = settings.clientIpHeader
 /** Accounts Strandline may write to. Records are public, so this starts empty. */
-export const WRITE_ALLOWLIST = parseAllowlist(process.env.WRITE_ALLOWLIST ?? '')
+export const WRITE_LIST = settings.writeList
+export const CAN_WRITE_TO = settings.canWriteTo
+/** How Strandline names itself to other servers. */
+export const USER_AGENT = IS_HOSTED ? `strandline (+${ORIGIN})` : 'strandline'
 
-/** The atproto spec's limit for sessions of apps that, like this one, can't prove who they are. */
-export const SESSION_DAYS = 14
+/**
+ * How long a sign-in lasts. 14 days is the atproto spec's limit for apps that can't prove who they
+ * are. A hosted one can, and has no limit, but we read the follows of everyone signed in, so
+ * people who left shouldn't count for ever.
+ */
+export const SESSION_DAYS = IS_HOSTED ? 90 : 14
+
+/** The saves stream has stopped if its cursor is older. Reading repos again can hold it up for a while. */
+export const HEALTHY_CURSOR_MS = 15 * 60_000
 
 /** How often to end sign-ins that have run out. */
 export const SESSION_CHECK_MS = 3_600_000
@@ -92,10 +108,3 @@ export const PAGE_CONCURRENCY_PER_HOST = 8
 export const TITLE_WAIT_MS = 1_000
 /** How long to leave a page alone after failing to read it. */
 export const PAGE_RETRY_HOURS = 24
-
-export function parseAllowlist(value: string): ReadonlySet<string> {
-  const dids = value.split(',').map((did) => did.trim()).filter(Boolean)
-  const bad = dids.find((did) => !/^did:(plc|web):\S+$/.test(did))
-  if (bad) throw new Error(`WRITE_ALLOWLIST takes DIDs separated by commas, not "${bad}"`)
-  return new Set(dids)
-}

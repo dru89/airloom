@@ -2,7 +2,7 @@
 
 Social link saving on [atproto](https://atproto.com). Save links to your own repo, see links from people you follow on Bluesky, and see what's popular across the network.
 
-A strandline is the shifting band of things left along a shore at high water. The app's domain is `strandline.link`, though for now it only runs on your own machine.
+A strandline is the shifting band of things left along a shore at high water. The app's domain is `strandline.link`, though nothing runs there yet.
 
 **Status: all four v1 milestones are built.** Strandline collects saves from the network, shows the week's popular links, lets you sign in to save, edit and delete your own, and shows links saved or shared by the accounts you follow. Selecting a domain or an account shows the links from it. The design is in [docs/spec.md](docs/spec.md) and the terms are in [GLOSSARY.md](GLOSSARY.md).
 
@@ -42,3 +42,17 @@ Put the test account's DID in `WRITE_ALLOWLIST` and restart. Then open http://12
 The Friends page needs only a sign-in, not a place on that list. The first visit reads the last 30 days of posts from everyone you follow, which takes a minute or so for several hundred accounts.
 
 `auth.db` holds your sign-ins, including tokens that can write to your account. Keep it private. If you delete it, sign in again.
+
+## Settings for a public server
+
+On your own machine you need none of these.
+
+| Setting | What it does |
+|---|---|
+| `PUBLIC_URL` | Where people open the app, such as `https://strandline.link` |
+| `OAUTH_PRIVATE_KEY` | Proves to account servers that this is Strandline. Make one with `npm run oauth-key` and keep it secret. Changing it signs everyone out |
+| `LISTEN_HOST` | The network address to listen on. `0.0.0.0` in a container |
+| `CLIENT_IP_HEADER` | The header where your proxy puts the visitor's address, for the rate limit. Set it only behind a proxy that always overwrites it |
+| `ANYONE_CAN_SAVE` | `true` lets every account save, not only those in `WRITE_ALLOWLIST` |
+
+`GET /api/health` answers 503 when Strandline has stopped receiving saves.

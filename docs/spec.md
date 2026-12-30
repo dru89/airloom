@@ -4,9 +4,9 @@ Status: draft for review. Terms are defined in [GLOSSARY.md](../GLOSSARY.md).
 
 ## Goal
 
-Learn what atproto makes possible by building a small del.icio.us-style app. One person runs it on localhost. We own `strandline.link` for when it is hosted, which needs a public OAuth client whose ID is an address on that domain. It has three features: save links, see links from people you follow on Bluesky, and see which links are popular.
+Learn what atproto makes possible by building a small del.icio.us-style app. It runs on localhost, and the same code can run at `strandline.link`. See [Localhost and hosted](#localhost-and-hosted). It has three features: save links, see links from people you follow on Bluesky, and see which links are popular.
 
-Out of scope for v1: private saves, Spaces, Atmosphere Groups, article text extraction, offline reading, deployment and the iOS app. The design keeps room for private saves and iOS where noted.
+Out of scope for v1: private saves, Spaces, Atmosphere Groups, article text extraction, offline reading and the iOS app. The design keeps room for private saves and iOS where noted.
 
 ## What the network looks like
 
@@ -240,14 +240,14 @@ Both show page titles, never another account's saver's title.
 
 The backend holds all OAuth tokens. The browser gets an HTTP-only session cookie and never sees them. Any atproto account can sign in.
 
-- `@atproto/oauth-client-node` with the localhost development client: `client_id` origin `http://localhost`, redirect to `127.0.0.1`, public client.
-- Open the app at `http://127.0.0.1`, not `localhost`. The callback lands on `127.0.0.1`, and a cookie set on one is not sent to the other.
+- `@atproto/oauth-client-node`. On localhost it uses the development client: `client_id` origin `http://localhost`, redirect to `127.0.0.1`, public client.
+- On your own machine, open the app at `http://127.0.0.1`, not `localhost`. The callback lands on `127.0.0.1`, and a cookie set on one is not sent to the other.
 - Scopes ([permission spec](https://atproto.com/specs/permission)): `atproto`, `repo:community.lexicon.bookmarks.bookmark` and `repo:com.kipclip.annotation`. Both grant create, update and delete. Updating a bookmark is only for its tags.
 - For the localhost client the scopes are part of the client's ID, so changing them ends every sign-in at its next token refresh. A sign-in without a scope we need counts as signed out straight away, so people are asked once instead of meeting an error later.
 - State-changing requests must have a matching `Origin` header.
 - Starting a sign-in sets a short-lived cookie that the callback must match, so a link can't sign you in to someone else's account.
-- Sign-ins last 14 days, the atproto spec's limit for public clients. If the account's server ends the session sooner, the browser is signed out too. Once a sign-in has run out in every browser, its tokens are deleted and its follows are no longer read.
-- One address can make 600 API requests a minute and start 20 sign-ins in 10 minutes. After that the answer is 429 with `Retry-After`. The addresses in one IPv6 /64 count as one. Counts are kept in memory.
+- Sign-ins last 14 days on localhost, the atproto spec's limit for public clients, and 90 hosted. A hosted client has no limit, but we read the follows of everyone signed in, so people who left shouldn't count for ever. If the account's server ends the session sooner, the browser is signed out too. Once a sign-in has run out in every browser, its tokens are deleted and its follows are no longer read.
+- One address can make 600 API requests a minute and start 20 sign-ins in 10 minutes. After that the answer is 429 with `Retry-After`. The addresses in one IPv6 /64 count as one. Counts are kept in memory. Behind a proxy, `CLIENT_IP_HEADER` names the header with the visitor's address.
 
 ### Signing in
 
@@ -255,18 +255,22 @@ There is no separate sign-in page. Pressing "Sign in", or Save while signed out,
 
 Signing in returns to the same page. Someone who pressed Save comes back with that link picked out, but it isn't saved for them, because a save is public and they should press the button themselves. A sign-in that fails returns to the same place and says so. The server keeps the page to return to in a short-lived cookie, and accepts only paths on Strandline itself, so a sign-in can't be used to send someone to another site.
 
-**Write allowlist.** `WRITE_ALLOWLIST` lists the DIDs the server may write to, and defaults to empty. All writes go through one function that checks it. During development it holds only a test account. An account off the list can sign in and look, and the page says why it can't save.
+**Write allowlist.** `WRITE_ALLOWLIST` lists the DIDs the server may write to, and defaults to empty. All writes go through one function that checks it. During development it holds only a test account. An account off the list can sign in and look, and the page says it can't save yet. `ANYONE_CAN_SAVE` lets every account save. The server refuses to start with it unless its address is HTTPS, so a copy on someone's own machine can't turn it on by accident.
 
-**What changes later**
+### Localhost and hosted
 
-| | Localhost | Deployed | iOS |
+Settings from the environment decide which, all read in `server/settings.ts`. With none, the server is for this machine alone. An `https://` `PUBLIC_URL` makes it hosted.
+
+| | Localhost | Hosted | iOS, later |
 |---|---|---|---|
-| Client | Virtual localhost client | Hosted client metadata over HTTPS | Uses the deployed backend |
-| Authentication | Public client | Confidential client with a signing key and JWKS | Same as deployed |
-| Sign-in lasts | 14 days, the spec's limit for a public client | No fixed limit. Each refresh token up to 180 days | Same as deployed |
-| Caller's credential | Cookie | Cookie | App session token, sent as a header |
+| Client | Virtual localhost client | Client metadata at `/oauth-client-metadata.json` | Uses the hosted backend |
+| Authentication | Public client | Confidential client. The key is `OAUTH_PRIVATE_KEY`, and its public half is at `/oauth-jwks.json` | Same as hosted |
+| Sign-in lasts | 14 days | 90 days | Same as hosted |
+| Caller's credential | Cookie | Cookie, sent only over HTTPS | App session token, sent as a header |
 
-Only the auth module knows about these differences. Routes ask it for the current DID and nothing else.
+Routes ask the auth module for the current DID and nothing else.
+
+The metadata's address is the client's ID. Changing it, or the key, signs everyone out. A hosted server also sends every other host name to its own, and tells browsers to use only HTTPS.
 
 ## API
 
@@ -287,6 +291,8 @@ JSON only, all under `/api`. The web app has no other way in, so iOS can use the
 | `GET /api/me`, `POST /api/login`, `GET /api/oauth/callback`, `POST /api/logout` | Session. `POST /api/login` takes an optional `returnTo` path |
 
 After a successful write, update `index.db` immediately. The same event arriving on the stream is then a no-op.
+
+`GET /api/health` is for monitoring. It answers 503 when the saves cursor is over 15 minutes old, which means the stream has stopped. Retrying failed repos can hold it up for several minutes. A rebuild counts as healthy, since it ends by itself. It doesn't notice a stopped friends feed.
 
 ## Untrusted input
 

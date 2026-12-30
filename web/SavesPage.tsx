@@ -13,7 +13,7 @@ const TYPING_PAUSE_MS = 200
 export const pollSaves = (page: SavesResponse) => (page.titlesPending ? TITLES_POLL_MS : null)
 const never = () => null
 
-export function SavesPage({ me, did }: { me: Me; did: string }) {
+export function SavesPage({ me }: { me: Me }) {
   const [tag, pickTag] = useTagInAddress()
   const [text, setText] = useState('')
   const settled = useSettled(text)
@@ -42,7 +42,7 @@ export function SavesPage({ me, did }: { me: Me; did: string }) {
       <SearchOrSave text={text} onType={setText} canWrite={canWrite} onSaved={saved} isSavedAlready={link !== null && Boolean(saves?.length)} />
       {!canWrite && (
         <p className="notice">
-          Strandline can’t write to this account. To allow it, add <code>{did}</code> to <code>WRITE_ALLOWLIST</code> in <code>.env</code> and restart.
+          Strandline can’t save to this account yet. You can still look around, and see links from people you follow.
         </p>
       )}
       <div className="columns saves">
