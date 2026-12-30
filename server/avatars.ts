@@ -58,7 +58,8 @@ export class AvatarFetcher {
   }
 }
 
-function pictureOf(profile: any): string | null {
+/** The small version of the picture in a profile from Bluesky, or null if it has none to show. */
+export function pictureOf(profile: any): string | null {
   const url = profile?.avatar
   if (typeof url !== 'string' || !url.startsWith(`${AVATAR_HOST}/`)) return null
   const labels: any[] = Array.isArray(profile.labels) ? profile.labels : []

@@ -1,6 +1,7 @@
 import { type SubmitEvent, useEffect, useRef, useState } from 'react'
 import type { SignInRequest, SignInResponse } from '../shared/api.ts'
 import { call, messageOf } from './api.ts'
+import { HandleInput } from './HandleInput.tsx'
 import { withoutScheme } from './links.ts'
 import { TopLinks } from './TopLinks.tsx'
 
@@ -120,10 +121,7 @@ function SignInForm({ returnTo }: { returnTo: string }) {
 
   return (
     <form onSubmit={submit}>
-      <label>
-        Your Bluesky handle
-        <input name="account" required autoFocus placeholder="you.bsky.social" autoComplete="username" autoCapitalize="none" spellCheck={false} />
-      </label>
+      <HandleInput name="account" label="Your Bluesky handle" />
       {message && <p role="alert">{message}</p>}
       <button className="pill primary" disabled={busy}>{busy ? 'Opening your server…' : 'Continue'}</button>
       <p className="hint">You’ll enter your password on your account’s own server, never here. Any other atproto account works too.</p>

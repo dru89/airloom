@@ -6,7 +6,7 @@ export const AUTH_DB = process.env.AUTH_DB ?? 'auth.db'
 export const JETSTREAM_URL = process.env.JETSTREAM_URL ?? 'https://jetstream.us-east.bsky.network'
 export const RELAY_URL = process.env.RELAY_URL ?? 'https://relay1.us-west.bsky.network'
 export const PLC_URL = 'https://plc.directory'
-/** Bluesky's public API, asked only for profile pictures. */
+/** Bluesky's public API, asked for profile pictures, and for accounts to suggest at sign-in. */
 export const APPVIEW_URL = 'https://public.api.bsky.app'
 /** Where Bluesky serves profile pictures. The browser loads them from here. */
 export const AVATAR_HOST = 'https://cdn.bsky.app'
@@ -87,6 +87,9 @@ export const SESSION_CHECK_MS = 3_600_000
 export const API_LIMIT = { max: 600, windowMs: 60_000 }
 /** Each sign-in started makes several requests to other servers. */
 export const SIGN_IN_LIMIT = { max: 20, windowMs: 600_000 }
+
+/** How many accounts to suggest while a handle is typed. More would run off the bottom of a phone. */
+export const SUGGESTIONS_MAX = 4
 
 export const SAVES_PAGE_SIZE = 50
 export const FEED_PAGE_SIZE = 50

@@ -44,6 +44,20 @@ export interface Me {
   } | null
 }
 
+/** An account someone may be typing the handle of. */
+export interface AccountSuggestion {
+  did: string
+  handle: string
+  /** The name it gives itself on Bluesky, if any. Anyone can pick any name. */
+  displayName: string | null
+  avatarUrl: string | null
+}
+
+export interface SuggestionsResponse {
+  /** Best first. Empty when nothing fits or Bluesky didn't answer. */
+  accounts: AccountSuggestion[]
+}
+
 export interface SignInRequest {
   /** A handle or DID. */
   account: string
