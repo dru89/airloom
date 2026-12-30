@@ -7,7 +7,7 @@ import { ensureAccount, setAccountStatus } from './accounts.ts'
 import { createApp } from './api.ts'
 import { createAuth } from './auth.ts'
 import { openAuthDb } from './auth-db.ts'
-import { ORIGIN, parseAllowlist } from './config.ts'
+import { API_LIMIT, ORIGIN, parseAllowlist, SIGN_IN_LIMIT } from './config.ts'
 import { type Db, openIndex } from './db.ts'
 import { PageFetcher } from './pages.ts'
 import { ANNOTATION, BOOKMARK, CARD, putRecord } from './records.ts'
@@ -30,6 +30,8 @@ let asked: string
 let db: Db | null
 let authDb: ReturnType<typeof openAuthDb>
 let app: ReturnType<typeof createApp>
+let auth: ReturnType<typeof createAuth>
+let address: string | undefined
 /** The signed-in accounts, each time the app says they changed. */
 let viewers: string[][]
 
@@ -43,13 +45,14 @@ beforeEach(() => {
   grants = null
   db = openIndex(':memory:')
   authDb = openAuthDb(':memory:')
-  const auth = createAuth(authDb, { fetch: network, resolveHandle: async (handle) => HANDLES[handle] ?? null })
+  address = undefined
+  auth = createAuth(authDb, { fetch: network, resolveHandle: async (handle) => HANDLES[handle] ?? null })
   const pages = new PageFetcher(async () => {
     throw new Error('no pages in this test')
   })
   viewers = []
   const onViewersChanged = () => viewers.push(auth.signedInDids())
-  app = createApp({ getDb: () => db, pages, auth, onViewersChanged, allowlist: new Set([ALICE]), lookUpAccount: async () => {} })
+  app = createApp({ getDb: () => db, pages, auth, onViewersChanged, addressOf: () => address, allowlist: new Set([ALICE]), lookUpAccount: async () => {} })
 })
 
 const network: typeof fetch = async (input, init) => {
@@ -216,6 +219,37 @@ test('signing out of one browser leaves another signed in', async () => {
   await one.send('POST', '/api/logout')
   assert.equal(await one.me(), null)
   assert.equal((await two.save({ url: 'https://example.com/a' })).status, 201)
+})
+
+test('forgets a sign-in once it runs out in every browser', async () => {
+  const [one] = [await browser().signIn(), await browser().signIn(), await browser().signIn('bob.example')]
+  const expire = (limit: number) => authDb.prepare('UPDATE browser_session SET expires_at = ? WHERE token_hash IN (SELECT token_hash FROM browser_session WHERE did = ? AND expires_at > ? LIMIT ?)')
+    .run('2026-01-01T00:00:00.000Z', ALICE, '2026-01-01T00:00:00.000Z', limit)
+  expire(1)
+  assert.equal(auth.endExpired(), false, 'still signed in elsewhere')
+  assert.deepEqual(auth.signedInDids().toSorted(), [ALICE, BOB])
+  expire(1)
+  assert.deepEqual(auth.signedInDids(), [BOB])
+  assert.equal(auth.endExpired(), true)
+  assert.deepEqual(authDb.prepare('SELECT did FROM oauth_session').pluck().all(), [BOB])
+  assert.equal(await one.me(), null)
+})
+
+test('limits requests from one address, and sign-ins sooner', async () => {
+  const alice = browser()
+  address = '203.0.113.1'
+  const start = () => alice.send('POST', '/api/login', { account: 'nobody.example' })
+  for (let i = 0; i < SIGN_IN_LIMIT.max; i++) assert.equal((await start()).status, 400)
+  const refused = await start()
+  assert.equal(refused.status, 429)
+  assert.ok(Number(refused.headers.get('retry-after')) > 0)
+  assert.equal((await refused.json()).error, 'too_many_requests')
+  assert.equal((await alice.send('GET', '/api/me')).status, 200)
+
+  for (let i = SIGN_IN_LIMIT.max + 2; i < API_LIMIT.max; i++) await alice.send('GET', '/api/me')
+  assert.equal((await alice.send('GET', '/api/me')).status, 429)
+  address = '203.0.113.2'
+  assert.equal((await alice.send('GET', '/api/me')).status, 200)
 })
 
 test('refuses a sign-in that another browser started', async () => {

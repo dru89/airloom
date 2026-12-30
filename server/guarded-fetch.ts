@@ -185,9 +185,15 @@ export function createStandardGuardedFetch(options: GuardOptions = {}): typeof g
 
 export const standardGuardedFetch = createStandardGuardedFetch()
 
+/** How much more several responses may add up to. */
+export interface ByteBudget {
+  bytesLeft: number
+}
+
 /** Callers must check the shape: the body is whatever the host chose to send. */
-export async function fetchJson(url: string): Promise<unknown> {
-  const response = await guardedFetch(url)
+export async function fetchJson(url: string, budget?: ByteBudget): Promise<unknown> {
+  const response = await guardedFetch(url, budget && { maxBytes: Math.min(budget.bytesLeft, DEFAULT_MAX_BYTES) })
+  if (budget) budget.bytesLeft -= response.bytes.byteLength
   if (response.status !== 200) throw new HttpError(url, response)
   return JSON.parse(response.body)
 }

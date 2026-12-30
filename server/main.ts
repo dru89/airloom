@@ -1,12 +1,13 @@
 import { once } from 'node:events'
 import { createAdaptorServer } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
 import { createApp } from './api.ts'
 import { AvatarFetcher } from './avatars.ts'
 import { createAuth, signedInDids } from './auth.ts'
 import { openAuthDb, openAuthDbReadonly } from './auth-db.ts'
 import { rebuild, rebuildReason, refreshIncompleteIdentities, retryFailures } from './backfill.ts'
 import { Circle, readCircle, restartCircle } from './circle.ts'
-import { AUTH_DB, HOST, INDEX_DB, ORIGIN, PORT, WRITE_ALLOWLIST } from './config.ts'
+import { AUTH_DB, HOST, INDEX_DB, ORIGIN, PORT, SESSION_CHECK_MS, WRITE_ALLOWLIST } from './config.ts'
 import { loadCursor, SAVES_STREAM } from './cursor.ts'
 import { type Db, openIndex } from './db.ts'
 import { guardedFetch } from './guarded-fetch.ts'
@@ -21,7 +22,17 @@ const pages = new PageFetcher()
 async function serveApp() {
   const auth = createAuth(openAuthDb(AUTH_DB))
   const circle = new Circle(auth.signedInDids)
-  const server = createAdaptorServer({ fetch: createApp({ getDb: () => served, pages, auth, avatars: new AvatarFetcher(), onViewersChanged: () => circle.changed() }).fetch })
+  auth.endExpired()
+  setInterval(() => auth.endExpired() && circle.changed(), SESSION_CHECK_MS).unref()
+  const app = createApp({
+    getDb: () => served,
+    pages,
+    auth,
+    avatars: new AvatarFetcher(),
+    addressOf: (c) => getConnInfo(c).remote.address,
+    onViewersChanged: () => circle.changed(),
+  })
+  const server = createAdaptorServer({ fetch: app.fetch })
   server.listen(PORT, HOST)
   await once(server, 'listening') // rejects if the port is taken
   console.log(`Open ${ORIGIN}`)

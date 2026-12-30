@@ -2,8 +2,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { parseRawRecord } from '@bsky/jetstream'
 import { ensureAccount, getAccount, setAccountStatus, setIdentity } from './accounts.ts'
 import {
-  BACKFILL_CONCURRENCY, CURSOR_MAX_AGE_HOURS, DEFAULT_MAX_WAIT_MS, FAILURE_RETRY_HOURS, FAILURE_RETRY_MAX_HOURS, INDEX_DB,
-  REBUILD_MAX_WAIT_MS, RELAY_REST_MS, RELAY_URL, RETRY_DELAYS_MS,
+  BACKFILL_CONCURRENCY, COLLECTION_MAX_BYTES, CURSOR_MAX_AGE_HOURS, DEFAULT_MAX_WAIT_MS, FAILURE_RETRY_HOURS, FAILURE_RETRY_MAX_HOURS, INDEX_DB,
+  REBUILD_MAX_WAIT_MS, REBUILD_ROUND_MS, RELAY_REST_MS, RELAY_URL, REPO_READ_MS, RETRY_DELAYS_MS, RETRY_ROUND_MS,
 } from './config.ts'
 import { currentSeq, loadCursor, SAVES_STREAM, saveCursor } from './cursor.ts'
 import { type Db, deleteIndex, isTooOld, now, openIndex } from './db.ts'
@@ -32,7 +32,7 @@ export function cursorProblem(db: Db, stream: string): string | null {
 }
 
 /** Deletes index.db and reads every save on the network again. */
-export async function rebuild(): Promise<Db> {
+export async function rebuild({ roundMs = REBUILD_ROUND_MS, readMs }: { roundMs?: number; readMs?: number } = {}): Promise<Db> {
   // Take the cursor before listing anything, so the stream covers what changes meanwhile.
   const startedAt = now()
   const seq = await currentSeq()
@@ -45,9 +45,11 @@ export async function rebuild(): Promise<Db> {
 
   let done = 0
   const skipped: SkipReason[] = []
-  await forEachLimited([...repos], BACKFILL_CONCURRENCY, async ([did, collections]) => {
-    skipped.push(...(await syncRepo(db, did, collections, { maxWaitMs: REBUILD_MAX_WAIT_MS })))
+  await readRound([...repos], roundMs, async ([did, collections]) => {
+    skipped.push(...(await syncRepo(db, did, collections, { maxWaitMs: REBUILD_MAX_WAIT_MS, readMs })))
     if (++done % 200 === 0) console.log(`  ${done} of ${repos.size}`)
+  }, ([did, collections]) => {
+    for (const collection of collections) recordFailure(db, did, collection, new Error(NOT_REACHED))
   })
 
   // Written last: an index without a cursor is one whose rebuild never finished.
@@ -79,7 +81,8 @@ export async function retryFailures(db: Db, signal?: AbortSignal): Promise<void>
   const due = dueFailures(db)
   if (due.size === 0) return
   console.log(`Retrying ${due.size} repos that failed before`)
-  await forEachLimited([...due], BACKFILL_CONCURRENCY, async ([did, collections]) => {
+  // Any not reached are still due, so the next round has them.
+  await readRound([...due], RETRY_ROUND_MS, async ([did, collections]) => {
     if (!signal?.aborted) await syncRepo(db, did, collections, { signal })
   })
   if (!signal?.aborted) reportFailures(db)
@@ -96,7 +99,7 @@ export async function refreshIncompleteIdentities(db: Db): Promise<void> {
     .prepare<[], string>("SELECT did FROM account WHERE status = 'active' AND (handle IS NULL OR pds_url IS NULL)")
     .pluck()
     .all()
-  await forEachLimited(dids, BACKFILL_CONCURRENCY, (did) => refreshIdentity(db, did))
+  await readRound(dids, RETRY_ROUND_MS, (did) => refreshIdentity(db, did))
 }
 
 export async function refreshIdentity(db: Db, did: string): Promise<void> {
@@ -111,22 +114,25 @@ export async function refreshIdentity(db: Db, did: string): Promise<void> {
 /**
  * Makes the index match a repo for the given collections, including records that are gone.
  * Never throws for a repo that can't be read: it records the failure instead.
+ * That includes one that takes longer than `readMs`, besides a wait its host asked for.
  * Returns why any records were skipped. Stopped by `signal`, it leaves everything as it was.
  */
 export async function syncRepo(
   db: Db,
   did: string,
   collections: readonly SaveCollection[],
-  options: Pick<RetryOptions, 'maxWaitMs' | 'signal'> = {},
+  { signal, maxWaitMs = DEFAULT_MAX_WAIT_MS, readMs }: Pick<RetryOptions, 'maxWaitMs' | 'signal'> & { readMs?: number } = {},
 ): Promise<SkipReason[]> {
   const skipped: SkipReason[] = []
+  const limit = timeLimit(maxWaitMs, signal, readMs)
+  const options = { maxWaitMs, signal: limit.signal }
   ensureAccount(db, did)
   try {
     setIdentity(db, did, await withRetries(() => resolveIdentity(did), options))
   } catch (err) {
-    if (options.signal?.aborted) return skipped
+    if (signal?.aborted) return skipped
     if (isDeletedIdentity(err)) setAccountStatus(db, did, 'deleted')
-    else for (const collection of collections) recordFailure(db, did, collection, err)
+    else for (const collection of collections) recordFailure(db, did, collection, limit.reason(err))
     return skipped
   }
   const pdsUrl = getAccount(db, did)!.pds_url!
@@ -147,7 +153,7 @@ export async function syncRepo(
         clearFailure(db, did, collection)
       })()
     } catch (err) {
-      if (options.signal?.aborted) return skipped
+      if (signal?.aborted) return skipped
       const inactive = await inactiveStatus(pdsUrl, did)
       if (inactive) {
         // Nothing to read, and nothing wrong. The stream says when the account comes back.
@@ -155,10 +161,30 @@ export async function syncRepo(
         for (const c of collections) clearFailure(db, did, c)
         return skipped
       }
-      recordFailure(db, did, collection, err)
+      recordFailure(db, did, collection, limit.reason(err))
     }
   }
   return skipped
+}
+
+/** Aborts when `signal` does, or when a repo has had its time. `reason` says so in place of the error that follows. */
+export function timeLimit(maxWaitMs: number, signal?: AbortSignal, readMs = REPO_READ_MS) {
+  const timeUp = AbortSignal.timeout(readMs + maxWaitMs)
+  return {
+    signal: signal ? AbortSignal.any([signal, timeUp]) : timeUp,
+    reason: (err: unknown) => (timeUp.aborted ? new Error(`Took over ${(readMs + maxWaitMs) / 1_000} seconds to read`) : err),
+  }
+}
+
+export const NOT_REACHED = 'Not reached before the round of reading ended'
+
+/** Reads several repos at once until the time is up, then hands the rest to `skip`. Those under way may finish. */
+export async function readRound<T>(items: T[], roundMs: number, read: (item: T) => Promise<unknown>, skip?: (item: T) => void): Promise<void> {
+  const endsAt = Date.now() + roundMs
+  await forEachLimited(items, BACKFILL_CONCURRENCY, async (item) => {
+    if (Date.now() < endsAt) await read(item)
+    else skip?.(item)
+  })
 }
 
 /** Converts wire JSON as the stream client does. Null, which putRecord skips, if it can't be. */
@@ -194,20 +220,24 @@ async function listSaveRepos(): Promise<Map<string, SaveCollection[]>> {
 export interface ListOptions extends RetryOptions {
   /** Stops paging after a page whose last record this is true for. The newest come first. */
   isLast?: (rkey: string, value: unknown) => boolean
+  /** Stops paging once there are this many. The last page can go over. */
+  enough?: number
 }
 
 export async function listRecords(
   pdsUrl: string,
   did: string,
   collection: string,
-  { isLast = () => false, ...retries }: ListOptions = {},
+  { isLast = () => false, enough = Infinity, ...retries }: ListOptions = {},
 ): Promise<Map<string, unknown>> {
   const records = new Map<string, unknown>()
   const prefix = `at://${did}/${collection}/`
+  const budget = { bytesLeft: COLLECTION_MAX_BYTES }
   let cursor: string | undefined
   for (let page = 0; page < MAX_PAGES; page++) {
     const url = xrpcUrl(pdsUrl, 'com.atproto.repo.listRecords', { repo: did, collection, limit: '100', cursor })
-    const body = (await withRetries(() => fetchJson(url), retries)) as { records?: { uri?: unknown; value?: unknown }[]; cursor?: unknown } | null
+    retries.signal?.throwIfAborted()
+    const body = (await withRetries(() => fetchJson(url, budget), retries)) as { records?: { uri?: unknown; value?: unknown }[]; cursor?: unknown } | null
     if (!Array.isArray(body?.records)) throw new Error('listRecords returned no records array')
     for (const record of body.records) {
       // A PDS speaks only for the repo it was asked about.
@@ -215,8 +245,9 @@ export async function listRecords(
       records.set(record.uri.slice(prefix.length), record.value)
     }
     const last = [...records].at(-1)
-    if (last && isLast(...last)) return records
+    if ((last && isLast(...last)) || records.size >= enough) return records
     if (typeof body.cursor !== 'string' || body.cursor === '' || body.records.length === 0) return records
+    if (budget.bytesLeft <= 0) throw new Error(`More than ${COLLECTION_MAX_BYTES / 1_000_000} MB of ${collection}`)
     cursor = body.cursor
   }
   throw new Error(`More than ${MAX_PAGES} pages of ${collection}`)

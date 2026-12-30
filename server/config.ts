@@ -25,6 +25,17 @@ export const RETRY_DELAYS_MS = [1_000, 4_000]
  */
 export const REBUILD_MAX_WAIT_MS = 300_000
 export const DEFAULT_MAX_WAIT_MS = 10_000
+/**
+ * The longest one repo may take to read, on top of a wait its host asked for, and the most of one
+ * collection to take. Anyone can run a host, and a slow or endless one would hold up the rest. On
+ * 2026-12-29 the largest repos took 24 seconds and 9 MB.
+ */
+export const REPO_READ_MS = 120_000
+export const COLLECTION_MAX_BYTES = 30_000_000
+/** When to stop starting on repos, so that many slow ones can't hold things up either. */
+export const REBUILD_ROUND_MS = 15 * 60_000
+/** Shorter, because the stream is stopped meanwhile. */
+export const RETRY_ROUND_MS = 5 * 60_000
 /** How long to leave a repo that couldn't be read. Doubles after each failure in a row, up to the maximum. */
 export const FAILURE_RETRY_HOURS = 1
 export const FAILURE_RETRY_MAX_HOURS = 7 * 24
@@ -46,12 +57,22 @@ export const WRITE_ALLOWLIST = parseAllowlist(process.env.WRITE_ALLOWLIST ?? '')
 /** The atproto spec's limit for sessions of apps that, like this one, can't prove who they are. */
 export const SESSION_DAYS = 14
 
+/** How often to end sign-ins that have run out. */
+export const SESSION_CHECK_MS = 3_600_000
+
+/** Requests to the API from one visitor. A page waiting for titles asks 40 times a minute. */
+export const API_LIMIT = { max: 600, windowMs: 60_000 }
+/** Each sign-in started makes several requests to other servers. */
+export const SIGN_IN_LIMIT = { max: 20, windowMs: 600_000 }
+
 export const SAVES_PAGE_SIZE = 50
 export const FEED_PAGE_SIZE = 50
 /** How many links one account gets in the friends feed for a day before the rest are folded away. */
 export const FEED_LINKS_PER_DAY = 3
 
 export const SHARE_DAYS = 30
+/** How many of an account's follows to read, the newest first. Each one means reading another repo. */
+export const FOLLOWS_MAX = 5_000
 /**
  * Jetstream takes account filters in the URL, and refuses one over about 8 KB. Past this
  * length, about 165 accounts, read everyone's posts and drop the rest here.

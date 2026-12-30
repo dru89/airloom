@@ -13,13 +13,14 @@ import { ensureAccount, findAccount, getAccount } from './accounts.ts'
 import { type Auth, SignInCancelledError, UnknownHandleError } from './auth.ts'
 import type { AvatarFetcher } from './avatars.ts'
 import { refreshIdentity } from './backfill.ts'
-import { AVATAR_HOST, HOST, ORIGIN, POPULAR_WINDOW_DAYS, PORT, SESSION_DAYS, TITLE_WAIT_MS, WRITE_ALLOWLIST } from './config.ts'
+import { API_LIMIT, AVATAR_HOST, HOST, ORIGIN, POPULAR_WINDOW_DAYS, PORT, SESSION_DAYS, SIGN_IN_LIMIT, TITLE_WAIT_MS, WRITE_ALLOWLIST } from './config.ts'
 import type { Db } from './db.ts'
 import { parseDomain } from './domain.ts'
 import { countLinks, type FeedPage, foldedLinks, follows, friendsFeed, listLinks, readingProgress } from './feed.ts'
 import { normalizeUrl } from './normalize-url.ts'
 import type { PageFetcher } from './pages.ts'
 import { popularLinks } from './popular.ts'
+import { RateLimit, visitorAt } from './rate-limit.ts'
 import { openRepo, WriteNotAllowedError } from './repo.ts'
 import { countSaves, createSave, deleteSave, editSave, InvalidSaveError, listSaves, listTags, SaveNotFoundError } from './saves.ts'
 
@@ -46,13 +47,15 @@ export interface AppOptions {
   auth: Auth
   /** Left out in tests, where every account shows as a letter. */
   avatars?: AvatarFetcher
+  /** The address a request came from. Left out in tests, where nobody is limited. */
+  addressOf?: (c: Context) => string | undefined
   /** Called after an account signs in or out. */
   onViewersChanged?: () => void
   allowlist?: ReadonlySet<string>
   lookUpAccount?: typeof refreshIdentity
 }
 
-export function createApp({ getDb, pages, auth, avatars, onViewersChanged = () => {}, allowlist = WRITE_ALLOWLIST, lookUpAccount = refreshIdentity }: AppOptions): Hono {
+export function createApp({ getDb, pages, auth, avatars, addressOf, onViewersChanged = () => {}, allowlist = WRITE_ALLOWLIST, lookUpAccount = refreshIdentity }: AppOptions): Hono {
   const app = new Hono()
   app.use(
     secureHeaders({
@@ -68,6 +71,19 @@ export function createApp({ getDb, pages, auth, avatars, onViewersChanged = () =
     if (url.hostname === 'localhost' && c.req.method === 'GET') return c.redirect(`http://${HOST}:${PORT}${url.pathname}${url.search}`)
     await next()
   })
+  const limitedTo = ({ max, windowMs }: typeof API_LIMIT) => {
+    const limit = new RateLimit(max, windowMs)
+    return async (c: Context, next: () => Promise<void>) => {
+      const address = addressOf?.(c)
+      const wait = address === undefined ? null : limit.take(visitorAt(address))
+      if (wait !== null) {
+        c.header('retry-after', String(wait))
+        throw new ApiError(429, 'too_many_requests', `That’s a lot of requests. Try again in ${wait < 100 ? `${wait} seconds` : `${Math.ceil(wait / 60)} minutes`}.`)
+      }
+      await next()
+    }
+  }
+  app.use('/api/*', limitedTo(API_LIMIT))
   app.use('/api/*', async (c, next) => {
     // Other sites can make a browser send requests here, but can't hide where they came from.
     if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header('origin') !== ORIGIN) {
@@ -139,7 +155,7 @@ export function createApp({ getDb, pages, auth, avatars, onViewersChanged = () =
     return c.json<Me>({ account: { did, handle, canWrite: allowlist.has(did), avatarUrl: (await picturesOf([did]))(did) } })
   })
 
-  app.post('/api/login', async (c) => {
+  app.post('/api/login', limitedTo(SIGN_IN_LIMIT), async (c) => {
     const { account, returnTo } = await readJson<SignInRequest>(c, { account: 'string', returnTo: 'string' }, ['account'])
     const { url, ticket } = await auth.startSignIn(account).catch((err: unknown) => {
       if (err instanceof UnknownHandleError) throw new ApiError(400, 'unknown_handle', err.message)
