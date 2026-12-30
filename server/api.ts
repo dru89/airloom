@@ -8,7 +8,7 @@ import { secureHeaders } from 'hono/secure-headers'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type {
   AccountResponse, DomainResponse, EditSaveRequest, ErrorResponse, FeedResponse, HealthResponse, Me, NewSaveRequest, PopularResponse, SavesResponse,
-  SignInRequest, SignInResponse, TagsResponse,
+  SignInRequest, SignInResponse, SuggestionsResponse, TagsResponse,
 } from '../shared/api.ts'
 import { ensureAccount, findAccount, getAccount } from './accounts.ts'
 import { type Auth, NotMemberError, SignInCancelledError, UnknownHandleError } from './auth.ts'
@@ -28,6 +28,7 @@ import { popularLinks } from './popular.ts'
 import { RateLimit, visitorAt } from './rate-limit.ts'
 import { openRepo, WriteNotAllowedError } from './repo.ts'
 import type { WriteList } from './settings.ts'
+import { suggestAccounts } from './suggestions.ts'
 import { countSaves, createSave, deleteSave, editSave, InvalidSaveError, listSaves, listTags, SaveNotFoundError } from './saves.ts'
 
 const SESSION_COOKIE = 'strandline_session'
@@ -174,6 +175,8 @@ export function createApp({ getDb, pages, auth, avatars, addressOf, onViewersCha
     const handle = (latest && getAccount(latest, did)?.handle) ?? null
     return c.json<Me>({ account: { did, handle, canWrite: allowlist.has(did), avatarUrl: (await picturesOf([did]))(did) } })
   })
+
+  app.get('/api/suggestions', async (c) => c.json<SuggestionsResponse>({ accounts: await suggestAccounts(c.req.query('q') ?? '') }))
 
   app.post('/api/login', limitedTo(SIGN_IN_LIMIT), async (c) => {
     const { account, returnTo } = await readJson<SignInRequest>(c, { account: 'string', returnTo: 'string' }, ['account'])

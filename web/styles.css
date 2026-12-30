@@ -233,6 +233,15 @@ dialog.sign-in h2 { margin: 0 2.5rem .35rem 0; font-size: 1.5rem; font-weight: 8
 .sign-in input:focus { border-color: var(--ink); outline: 1px solid var(--ink); outline-offset: 0; }
 .sign-in input::placeholder { color: var(--placeholder); }
 .sign-in .primary { width: 100%; height: 3rem; margin-top: 1rem; border-color: var(--ink); border-radius: 1.5rem; background: var(--ink); color: var(--surface); font-size: 1rem; }
+.handle { position: relative; }
+.handle ul { position: absolute; z-index: 1; inset: calc(100% + .35rem) 0 auto; padding: .3rem; border: 1px solid var(--edge); border-radius: .75rem; background: var(--raised); box-shadow: 0 1rem 2rem rgb(0 0 0 / .25); }
+.handle li { display: flex; gap: .7rem; align-items: center; min-height: 3rem; padding: .3rem .6rem; border-radius: .5rem; cursor: pointer; }
+.handle li[aria-selected=true] { background: var(--ground); }
+.handle li .face { width: 2.25rem; height: 2.25rem; border: 0; font-size: .875rem; }
+.handle li > span:last-child { min-width: 0; }
+.handle :is(strong, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.25; }
+.handle small { color: var(--muted); font-size: .875rem; }
+dialog.sign-in:has(.handle li) { overflow: visible; } /* the list may hang below it */
 .hint { margin-top: 1rem; color: var(--muted); font-size: .875rem; }
 .lead-in { max-width: 45ch; margin-top: .75rem; font-size: 1.125rem; }
 .signed-out .sign-in { max-width: 26rem; }
@@ -331,6 +340,7 @@ dialog.sign-in h2 { margin: 0 2.5rem .35rem 0; font-size: 1.5rem; font-weight: 8
   .bar nav { order: 1; flex-basis: 100%; }
   .bar + [role=alert] { margin-inline: 1rem; }
   .menu { inset: 3.75rem 1rem auto auto; }
+  dialog.sign-in { margin-top: 1rem; } /* so that the keyboard doesn't cover the suggestions */
   main { padding: 1.25rem 1rem 3rem; }
   h1 { font-size: 1.75rem; }
   .columns { display: block; }
