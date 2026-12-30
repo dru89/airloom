@@ -16,9 +16,9 @@ export function FriendsPage({ me }: { me: Me }) {
           feed={feed}
           saving={saving}
           list="friends"
-          empty={<>Nobody you follow on Bluesky has saved or posted a link lately. <a className="text" href="/">See what’s popular</a> instead.</>}
+          empty={<>Nobody you follow on Bluesky has saved a link, or posted one in the last 30 days. <a className="text" href="/">See what’s popular</a> instead.</>}
         />
-        {feed.pages?.some(({ links }) => links.length > 0) && <TopLinks from="friends" title="Several of them saved these this week" />}
+        {feed.pages?.some(({ links }) => links.length > 0) && <TopLinks from="friends" title="Popular with people you follow" />}
       </div>
       <SaveEditor saving={saving} />
     </main>

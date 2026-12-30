@@ -11,7 +11,7 @@ const until = takeParam('until')
 export const signInProblem = result === 'failed' ? 'That sign-in didn’t finish. Try again.' : result === 'waiting' ? waitingMessage(until) : null
 
 function waitingMessage(day: string | null): string {
-  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return 'Strandline isn’t taking new people right now. You’re on the list, so try again another time.'
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return 'You’re on the list, but Strandline isn’t letting anyone new in right now. Try again another day.'
   // Noon, so that it is the same day almost everywhere.
   const date = new Date(`${day}T12:00:00Z`).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
   return `You’re on the list. Strandline lets in a few new people each day, and your turn should come by ${date}. Sign in again then.`
@@ -124,7 +124,7 @@ function SignInForm({ returnTo }: { returnTo: string }) {
       <HandleInput name="account" label="Your Bluesky handle" />
       {message && <p role="alert">{message}</p>}
       <button className="pill primary" disabled={busy}>{busy ? 'Opening your server…' : 'Continue'}</button>
-      <p className="hint">You’ll enter your password on your account’s own server, never here. Any other atproto account works too. <a className="text" href="/privacy">What Strandline keeps</a></p>
+      <p className="hint">You’ll enter your password on your account’s own server, and Strandline never sees it. You can use any atproto account. <a className="text" href="/privacy">What Strandline keeps</a></p>
     </form>
   )
 }

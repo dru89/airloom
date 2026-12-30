@@ -47,7 +47,7 @@ function Entry({ save, saving, isNew, list, onPickTag }: { save: OwnSave; isNew:
         <Tags tags={save.tags} onPick={onPickTag} />
         {isNew && !saverNote && save.tags.length === 0 && (
           <p className="saved-note" role="status">
-            Saved publicly. <button className="text" aria-haspopup="dialog" disabled={busy !== null} onClick={(event) => void edit(url, event.currentTarget, rkey)}>Add a note</button>
+            Saved. Anyone can see it. <button className="text" aria-haspopup="dialog" disabled={busy !== null} onClick={(event) => void edit(url, event.currentTarget, rkey)}>Add a note</button>
           </p>
         )}
         {failed?.url === url && <p role="alert">{failed.message}</p>}

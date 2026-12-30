@@ -130,7 +130,7 @@ export function SavedNote({ url, saving: { isFresh, busy, edit } }: { url: strin
   if (!isFresh(url)) return null
   return (
     <p className="saved-note" role="status">
-      Saved publicly. <button className="text" aria-haspopup="dialog" disabled={busy !== null} onClick={(event) => void edit(url, event.currentTarget)}>Add a note</button>
+      Saved. Anyone can see it. <button className="text" aria-haspopup="dialog" disabled={busy !== null} onClick={(event) => void edit(url, event.currentTarget)}>Add a note</button>
     </p>
   )
 }

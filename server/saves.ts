@@ -245,6 +245,6 @@ function cleanTags(tags: string[]): string[] {
 
 function validate<T>(schema: { $safeParse(value: unknown): { success: true; value: T } | { success: false; reason: Error } }, record: unknown): T {
   const result = schema.$safeParse(record)
-  if (!result.success) throw new InvalidSaveError(`This can't be saved: ${result.reason.message}`)
+  if (!result.success) throw new InvalidSaveError(`Strandline can’t save this: ${result.reason.message}`)
   return result.value
 }

@@ -100,7 +100,7 @@ export function createApp({ getDb, pages, auth, avatars, addressOf, onViewersCha
       const wait = address === undefined ? null : limit.take(visitorAt(address))
       if (wait !== null) {
         c.header('retry-after', String(wait))
-        throw new ApiError(429, 'too_many_requests', `That’s a lot of requests. Try again in ${wait < 100 ? `${wait} seconds` : `${Math.ceil(wait / 60)} minutes`}.`)
+        throw new ApiError(429, 'too_many_requests', `You’ve sent too many requests. Try again in ${wait < 100 ? `${wait} seconds` : `${Math.ceil(wait / 60)} minutes`}.`)
       }
       await next()
     }
@@ -184,7 +184,7 @@ export function createApp({ getDb, pages, auth, avatars, addressOf, onViewersCha
     const { url, ticket } = await auth.startSignIn(account).catch((err: unknown) => {
       if (err instanceof UnknownHandleError) throw new ApiError(400, 'unknown_handle', err.message)
       console.warn(`Could not start a sign-in: ${describe(err)}`)
-      throw new ApiError(502, 'upstream_failed', 'Could not reach that account’s server. Try again in a moment.')
+      throw new ApiError(502, 'upstream_failed', 'Strandline couldn’t reach that account’s server. Try again in a moment.')
     })
     setCookie(c, SIGN_IN_COOKIE, ticket, { ...COOKIE, maxAge: 3_600 })
     setCookie(c, RETURN_COOKIE, readPath(returnTo), { ...COOKIE, maxAge: 3_600 })
@@ -372,7 +372,7 @@ function toApiError(err: unknown, sessionEnded: () => boolean): ApiError {
   // The OAuth client drops a session the account's server no longer accepts.
   if (sessionEnded()) return new ApiError(401, 'signed_out', 'Your sign-in has ended. Sign in again.')
   if (err instanceof XrpcError) {
-    return new ApiError(502, 'upstream_failed', 'Your account’s server did not accept that. Try again in a moment.')
+    return new ApiError(502, 'upstream_failed', 'Your account’s server didn’t accept that. Try again in a moment.')
   }
   return new ApiError(500, 'internal', 'Something went wrong in Strandline. Try again in a moment.')
 }
