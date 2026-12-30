@@ -347,5 +347,5 @@ One Fly.io machine with 1 GB of memory and a 3 GB volume, always on, in the regi
 
 - **Never two machines.** Only one process may open the databases, so each deploy stops the server for a moment, and there is no spare.
 - Fly checks that pages can be served, and stops sending visitors when they can't. It doesn't use `/api/health`, since old pages are better than none when the stream has stopped. An uptime check outside Fly asks that.
-- Every push to `main` deploys once the checks pass.
+- Every push to `main` deploys once the checks pass, unless it only changes Markdown files.
 - Fly takes a snapshot of the volume each day and keeps 14. Losing `auth.db` signs everyone out and forgets who joined, and `index.db` rebuilds itself.

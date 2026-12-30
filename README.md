@@ -86,7 +86,7 @@ On the server, it is `fly ssh console -C "node server/hide-cli.ts hide ..."`, or
 
 ## Deploying
 
-Strandline runs on [Fly.io](https://fly.io), as `fly.toml` describes. Pushing to `main` deploys it once the checks pass. To set it up from nothing, with [flyctl](https://fly.io/docs/flyctl/install/) installed:
+Strandline runs on [Fly.io](https://fly.io), as `fly.toml` describes. Pushing to `main` deploys it once the checks pass, unless only Markdown files changed. To set it up from nothing, with [flyctl](https://fly.io/docs/flyctl/install/) installed:
 
     fly auth login
     fly apps create strandline
