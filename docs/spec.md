@@ -259,7 +259,7 @@ The backend holds all OAuth tokens. The browser gets an HTTP-only session cookie
 
 As someone types their handle, up to four accounts are suggested. The server asks Bluesky's public API for them, so Bluesky sees what was typed but not who typed it. A handle Bluesky doesn't know can still be typed in full.
 
-There is no separate sign-in page. Pressing "Sign in", or Save while signed out, opens the form over the page they're on. The tabs show only when signed in, since Friends and Your saves mean nothing without an account. Their addresses still work, for a bookmark or a sign-in that has run out: they show the form in place of their contents, with a line on what the page is for and the top of Popular beside it.
+There is no separate sign-in page. Pressing "Sign in", or Save while signed out, opens the form over the page they're on. Signed out, Popular starts with a short pitch: what Friends and Your saves are for, and a button to sign in. Without it nothing on the page gave a reason to. The tabs show too, and Friends and Your saves have the form in place of their contents, with a line on what the page is for and the top of Popular beside it.
 
 Signing in returns to the same page. Someone who pressed Save comes back with that link picked out, but it isn't saved for them, because a save is public and they should press the button themselves. A sign-in that fails returns to the same place and says so. The server keeps the page to return to in a short-lived cookie, and accepts only paths on Strandline itself, so a sign-in can't be used to send someone to another site.
 

@@ -5,7 +5,7 @@ import { AccountName } from './names.tsx'
 import { ThemeMenu } from './ThemeMenu.tsx'
 
 interface HeaderProps {
-  /** The tabs, or none when signed out, as all but Popular need an account. */
+  /** The tabs. Signed out, all but Popular have the sign-in form in them. */
   pages: { path: string; name: string }[]
   /** Null until it is known. */
   me: Me | null
@@ -18,13 +18,11 @@ export function Header({ pages, me, onSignOut, onSignIn }: HeaderProps) {
   return (
     <header className="bar">
       <a className="brand" href="/"><Mark />Strandline</a>
-      {pages.length > 0 && (
-        <nav>
-          {pages.map(({ path, name }) => (
-            <a key={path} href={path} aria-current={path === location.pathname ? 'page' : undefined}>{name}</a>
-          ))}
-        </nav>
-      )}
+      <nav>
+        {pages.map(({ path, name }) => (
+          <a key={path} href={path} aria-current={path === location.pathname ? 'page' : undefined}>{name}</a>
+        ))}
+      </nav>
       <ThemeMenu />
       {me && !me.account && onSignIn && <button className="pill" onClick={onSignIn}>Sign in</button>}
       {me?.account && (
