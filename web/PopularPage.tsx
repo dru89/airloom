@@ -32,7 +32,7 @@ function Pitch({ onSignIn }: { onSignIn: () => void }) {
         <h2 id="pitch">See what people you follow are saving</h2>
         <ul>
           <li className="followed"><span className="block" /><span><b>Friends:</b> read the links they save and post, with their comments.</span></li>
-          <li className="you"><span className="block" /><span><b>Your saves:</b> keep links in your own account. They’re public.</span></li>
+          <li className="you"><span className="block" /><span><b>Your saves:</b> keep links in your own account.</span></li>
         </ul>
       </div>
       <button className="pill" onClick={onSignIn}>Sign in with Bluesky</button>
