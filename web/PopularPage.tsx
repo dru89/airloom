@@ -24,11 +24,28 @@ function readFromPage(): PopularResponse | null {
   return text && navigation?.type !== 'back_forward' ? (JSON.parse(text) as PopularResponse) : null
 }
 
-export function PopularPage({ me, onSignIn }: { me: Me | null; onSignIn: (reason: SignInReason) => void }) {
+/** What signing in is for. The blocks are in the colours the list then gets. */
+function Pitch({ onSignIn }: { onSignIn: () => void }) {
+  return (
+    <section className="pitch" aria-labelledby="pitch">
+      <div>
+        <h2 id="pitch">See what people you follow are saving</h2>
+        <ul>
+          <li className="followed"><span className="block" /><span><b>Friends:</b> read the links they save and post, with their comments.</span></li>
+          <li className="you"><span className="block" /><span><b>Your saves:</b> keep links in your own account. They’re public.</span></li>
+        </ul>
+      </div>
+      <button className="pill" onClick={onSignIn}>Sign in with Bluesky</button>
+    </section>
+  )
+}
+
+export function PopularPage({ me, isSignedIn, onSignIn }: { me: Me | null; isSignedIn: boolean; onSignIn: (reason: SignInReason) => void }) {
   const { data, message, reload } = useGet<PopularResponse>('/api/popular', pollAfter, inPage)
   const saving = useSaving(me, reload, onSignIn)
   return (
     <main>
+      {!isSignedIn && <Pitch onSignIn={() => onSignIn({})} />}
       <div className="heading">
         <h1>Popular this week</h1>
         {me?.account && (

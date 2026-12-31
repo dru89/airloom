@@ -16,7 +16,7 @@ const PAGES = [
   { path: '/saves', name: 'Your saves' },
 ]
 
-/** Whether anyone was signed in last time, so that the tabs don't appear late on every page. */
+/** Whether anyone was signed in last time, so that the pitch for signing in doesn't flash on Popular for those who have. */
 const SIGNED_IN_KEY = 'signed-in'
 
 export function App() {
@@ -48,18 +48,18 @@ export function App() {
   const needsAccount = ['/friends', '/saves'].includes(location.pathname)
   return (
     <>
-      <Header pages={isSignedIn ? PAGES : []} me={me} onSignOut={signOut} onSignIn={needsAccount ? null : () => setAsking({})} />
+      <Header pages={PAGES} me={me} onSignOut={signOut} onSignIn={needsAccount ? null : () => setAsking({})} />
       {problem && <p role="alert">{problem}</p>}
-      <Page me={me} onSignIn={setAsking} />
+      <Page me={me} isSignedIn={isSignedIn} onSignIn={setAsking} />
       <footer><a href="/privacy">Privacy and contact</a></footer>
       {asking && !needsAccount && me && !me.account && <SignInDialog reason={asking} onClose={() => setAsking(null)} />}
     </>
   )
 }
 
-function Page({ me, onSignIn }: { me: Me | null; onSignIn: (reason: SignInReason) => void }) {
+function Page({ me, isSignedIn, onSignIn }: { me: Me | null; isSignedIn: boolean; onSignIn: (reason: SignInReason) => void }) {
   const [, kind, name] = location.pathname.split('/')
-  if (!kind) return <PopularPage me={me} onSignIn={onSignIn} />
+  if (!kind) return <PopularPage me={me} isSignedIn={isSignedIn} onSignIn={onSignIn} />
   if (kind === 'privacy') return <PrivacyPage />
   if (kind === 'account' && name) return <AccountPage name={name} me={me} onSignIn={onSignIn} />
   if (kind === 'domain' && name) return <DomainPage domain={name} me={me} onSignIn={onSignIn} />

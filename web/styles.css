@@ -108,6 +108,15 @@ h1 { font-size: 2.125rem; font-weight: 800; letter-spacing: -.025em; line-height
 .medium { font-size: 1.25rem; }
 .small { font-size: 1.0625rem; }
 
+/* What signing in is for, above Popular */
+.pitch { display: flex; gap: 1.25rem 2.5rem; align-items: center; justify-content: space-between; margin-bottom: 2.25rem; padding-bottom: 2.25rem; border-bottom: 2px solid var(--line); }
+.pitch h2 { font-size: 1.5625rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; text-wrap: balance; }
+.pitch ul { display: grid; gap: .4rem; margin-top: .75rem; }
+.pitch li { display: flex; gap: .7rem; color: var(--muted); }
+.pitch li .block { margin-top: .5em; }
+.pitch b { color: var(--ink); }
+.pitch .pill { flex: none; height: 3rem; padding: 0 1.5rem; border-color: var(--ink); border-radius: 1.5rem; background: var(--ink); color: var(--surface); font-size: 1rem; }
+
 /* A week of saves: a column for each day, a block for each save */
 .week { display: flex; flex: none; gap: 3px; align-items: flex-end; min-height: 2.75rem; padding-bottom: .25rem; }
 /* Older saves are paler, as they count for less in the ranking */
@@ -352,7 +361,7 @@ dialog.sign-in:has(.handle li) { overflow: visible; } /* the list may hang below
 
 /* Keep the width in step with wide.ts */
 @media (max-width: 900px) {
-  .bar { gap: 0 1.25rem; padding: .25rem 1rem .5rem; }
+  .bar { gap: 0 .75rem; padding: .25rem 1rem .5rem; }
   .bar nav { order: 1; flex-basis: 100%; }
   .bar + [role=alert] { margin-inline: 1rem; }
   .menu { inset: 3.75rem 1rem auto auto; }
@@ -360,6 +369,9 @@ dialog.sign-in:has(.handle li) { overflow: visible; } /* the list may hang below
   main { padding: 1.25rem 1rem 3rem; }
   footer { padding: 0 1rem 1.5rem; }
   h1 { font-size: 1.75rem; }
+  .pitch { display: block; margin-bottom: 1.5rem; padding-bottom: 1.5rem; }
+  .pitch h2 { font-size: 1.375rem; }
+  .pitch .pill { width: 100%; margin-top: 1rem; }
   .columns { display: block; }
   .links > li { margin: 0 -.75rem; padding: .85rem .75rem; }
   .row { gap: .85rem; }
