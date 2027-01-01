@@ -104,6 +104,16 @@ test('an auth.db from before versions keeps its sign-ins, and those accounts are
   db.close()
 })
 
+test('adding sign-in for the app signs nobody out', () => {
+  const before = openAuthDb(path, { first: 1, steps: AUTH_LAYOUT.steps.slice(0, 4) })
+  before.prepare("INSERT INTO oauth_session VALUES (?, 'tokens')").run(DID)
+  before.prepare("INSERT INTO browser_session VALUES ('hash', ?, '2099-01-01T00:00:00.000Z')").run(DID)
+  before.close()
+  const db = openAuthDb(path)
+  assert.deepEqual([versionOf(db), count(db, 'oauth_session'), count(db, 'browser_session'), count(db, 'app_sign_in')], [latestVersion(AUTH_LAYOUT), 1, 1, 0])
+  db.close()
+})
+
 test('auth.db is copied, privately, until a start with nothing to upgrade', () => {
   oldAuth()
   const next = withStep(AUTH_LAYOUT, 'DELETE FROM oauth_session')

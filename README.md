@@ -54,6 +54,7 @@ On your own machine you need none of these.
 | `LISTEN_HOST` | The network address to listen on. `0.0.0.0` in a container |
 | `CLIENT_IP_HEADER` | The header where your proxy puts the visitor's address, for the rate limit. Set it only behind a proxy that always overwrites it |
 | `ANYONE_CAN_SAVE` | `true` lets every account save, not only those in `WRITE_ALLOWLIST` |
+| `IOS_APP_ID` | The iOS app that may sign people in here, as its Apple team ID and bundle ID. Anyone can read it on the site |
 | `METRICS_PORT` | Publishes usage and health for Prometheus at `/metrics` on this port. The public must not be able to reach it |
 | `MEMBERS_MAX` | How many accounts may join in all. 200 unless set |
 | `NOTIFY_URL` | An [ntfy](https://ntfy.sh) topic, such as `https://ntfy.sh/<something unguessable>`, to tell once a day how many joined and are waiting. Anyone who knows the address can read it |

@@ -5,7 +5,7 @@ import { beforeEach, mock, test } from 'node:test'
 import type { AccountResponse, DomainResponse, EditSaveRequest, FeedResponse, NewSaveRequest, SavesResponse } from '../shared/api.ts'
 import { ensureAccount, setAccountStatus } from './accounts.ts'
 import { createApp } from './api.ts'
-import { createAuth } from './auth.ts'
+import { challengeFor, createAuth } from './auth.ts'
 import { openAuthDb } from './auth-db.ts'
 import { ORIGIN, SIGN_IN_LIMIT, SIGNED_OUT_LIMIT } from './config.ts'
 import { type Db, openIndex } from './db.ts'
@@ -187,6 +187,45 @@ function browser() {
   }
 }
 
+/** The iOS app: it has no cookies, names no origin, and sends its token with every request. */
+function phone(secret = 'a secret the app made') {
+  let token: string | undefined
+  async function send(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+    const response = await app.request(new URL(path, ORIGIN).href, {
+      method,
+      headers: { ...(token && { authorization: `Bearer ${token}` }), ...(body !== undefined && { 'content-type': 'application/json' }), ...headers },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    assert.deepEqual(response.headers.getSetCookie(), [], 'the app gets no cookies')
+    return response
+  }
+  return {
+    send,
+    token: () => token,
+    async startSignIn(account = 'alice.example') {
+      const { url } = await (await send('POST', '/api/app/login', { account, challenge: challengeFor(secret) })).json()
+      const state = new URL(url).searchParams.get('request_uri')!.replace('urn:state:', '')
+      return `/api/oauth/callback?${new URLSearchParams({ state, iss: PDS, code: 'code' }).toString()}`
+    },
+    collect: (code: string, withSecret = secret) => send('POST', '/api/app/session', { code, secret: withSecret }),
+    async signIn(account?: string) {
+      const response = await this.collect(codeIn(await browser().send('GET', await this.startSignIn(account))))
+      assert.equal(response.status, 200)
+      token = (await response.json()).token
+      return this
+    },
+    me: async () => (await (await send('GET', '/api/me')).json()).account,
+  }
+}
+
+/** What the browser brings back to the app. */
+function returned(response: Response): URLSearchParams {
+  const url = new URL(response.headers.get('location')!)
+  assert.equal(url.href.split('?')[0], 'strandline://signed-in')
+  return url.searchParams
+}
+const codeIn = (response: Response) => returned(response).get('code')!
+
 const bookmarkUri = (rkey: string) => `at://${ALICE}/${BOOKMARK}/${rkey}`
 const annotationUri = (rkey: string) => `at://${ALICE}/${ANNOTATION}/${rkey}`
 
@@ -282,6 +321,102 @@ test('refuses a sign-in that another browser started', async () => {
   await victim.startSignIn('alice.example')
   assert.equal((await victim.send('GET', link)).headers.get('location'), '/?sign-in=failed')
   assert.equal(await victim.me(), null)
+})
+
+test('the app signs in through a browser, saves with its token, and signs out for good', async () => {
+  const alice = await phone().signIn('@Alice.example')
+  assert.equal((await alice.me()).did, ALICE)
+  assert.deepEqual(viewers, [[ALICE]])
+  const stored = JSON.stringify([authDb.prepare('SELECT * FROM browser_session').all(), authDb.prepare('SELECT * FROM app_sign_in').all()])
+  assert.ok(!stored.includes(alice.token()!), 'the token is stored hashed')
+
+  assert.equal((await alice.send('POST', '/api/saves', { url: 'https://example.com/a' })).status, 201)
+  assert.equal((await alice.send('POST', '/api/logout')).status, 204)
+  assert.equal(await alice.me(), null)
+  assert.equal((await alice.send('GET', '/api/saves')).status, 401)
+  assert.equal(authDb.prepare('SELECT count(*) FROM oauth_session').pluck().get(), 0)
+})
+
+test('the app can collect a sign-in once, soon, and only with its own secret', async () => {
+  const alice = phone()
+  const newCode = async () => codeIn(await browser().send('GET', await alice.startSignIn()))
+  const refused = async (code: string, secret?: string) => {
+    const response = await alice.collect(code, secret)
+    assert.deepEqual([response.status, (await response.json()).error], [400, 'sign_in_expired'])
+  }
+  const used = await newCode()
+  assert.equal((await alice.collect(used)).status, 200)
+  await refused(used)
+
+  const guessed = await newCode()
+  await refused(guessed, 'another secret')
+  await refused(guessed) // a wrong secret spends it
+
+  const late = await newCode()
+  authDb.prepare('UPDATE app_sign_in SET expires_at = ?').run('2026-01-01T00:00:00.000Z')
+  await refused(late)
+
+  const removed = await newCode()
+  auth.members.remove(ALICE)
+  await refused(removed)
+  for (const challenge of ['', 'short', `${challengeFor('x')}=`]) {
+    assert.equal((await alice.send('POST', '/api/app/login', { account: 'alice.example', challenge })).status, 400)
+  }
+})
+
+test('a link from someone else’s app signs nobody in', async () => {
+  const mallory = phone('mallory’s secret')
+  const victim = browser()
+  await victim.startSignIn('alice.example')
+  const code = codeIn(await victim.send('GET', await mallory.startSignIn('bob.example')))
+  assert.equal(await victim.me(), null, 'the browser it was opened in')
+  assert.equal((await phone().collect(code)).status, 400, 'the app on that phone')
+  assert.equal(authDb.prepare('SELECT count(*) FROM browser_session').pluck().get(), 0)
+
+  // Nor does a browser take an app's sign-in for its own, whatever its cookie says.
+  const forged = browser()
+  forged.cookies.set('strandline_sign_in', `app:${challengeFor('mallory’s secret')}`)
+  assert.ok(codeIn(await forged.send('GET', await mallory.startSignIn('bob.example'))))
+  assert.equal(await forged.me(), null)
+})
+
+test('the app hears why a sign-in didn’t work', async () => {
+  const alice = phone()
+  const link = (await alice.startSignIn()).replace('code=code', 'error=access_denied')
+  assert.equal(returned(await browser().send('GET', link)).toString(), 'sign-in=cancelled')
+  grants = 'atproto'
+  assert.equal(returned(await browser().send('GET', await alice.startSignIn())).toString(), 'sign-in=failed')
+  grants = null
+  auth.members.setPaused(true)
+  assert.equal(returned(await browser().send('GET', await alice.startSignIn())).toString(), 'sign-in=waiting')
+  assert.equal((await alice.send('POST', '/api/app/login', { account: 'nobody.example', challenge: challengeFor('x') })).status, 400)
+})
+
+test('a sign-in the app has still to collect outlives the clean-up, and signing out elsewhere', async () => {
+  const [web, alice] = [await browser().signIn(), phone()]
+  const code = codeIn(await browser().send('GET', await alice.startSignIn()))
+  await web.send('POST', '/api/logout')
+  assert.equal(auth.endExpired(), false)
+  assert.equal((await alice.collect(code)).status, 200)
+
+  await browser().send('GET', await alice.startSignIn('bob.example'))
+  authDb.prepare('UPDATE app_sign_in SET expires_at = ?').run('2026-01-01T00:00:00.000Z')
+  assert.equal(auth.endExpired(), true, 'one never collected is forgotten')
+  assert.deepEqual(authDb.prepare('SELECT did FROM oauth_session').pluck().all(), [ALICE])
+})
+
+test('a token stands alone: cookies add nothing to it, and another site can’t use either', async () => {
+  const [web, alice] = [await browser().signIn('bob.example'), await phone().signIn()]
+  const cookie = `strandline_session=${web.cookies.get('strandline_session')}`
+  const me = async (authorization: string) => (await (await app.request(`${ORIGIN}/api/me`, { headers: { cookie, authorization } })).json()).account?.did
+  assert.equal(await me(`Bearer ${alice.token()}`), ALICE)
+  assert.equal(await me('Bearer nonsense'), undefined, 'a bad token doesn’t fall back to the cookie')
+  const save = { url: 'https://example.com/' }
+  assert.equal((await alice.send('POST', '/api/saves', save, { origin: 'https://evil.example' })).status, 403)
+  assert.equal((await alice.send('POST', '/api/app/session', { code: 'x', secret: 'x' }, { origin: 'https://evil.example' })).status, 403)
+  const withoutOrigin = await app.request(`${ORIGIN}/api/saves`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(save) })
+  assert.equal(withoutOrigin.status, 403, 'a cookie still needs an origin')
+  assert.deepEqual(writes, [])
 })
 
 test('comes back to the page the sign-in started from, and never to another site', async () => {

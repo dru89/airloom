@@ -26,3 +26,9 @@ test('refuses an address it can’t sign people in from, or a hosted server with
   }
   assert.throws(() => readSettings({ PUBLIC_URL: HOSTED.PUBLIC_URL }), /needs OAUTH_PRIVATE_KEY/)
 })
+
+test('an iOS app is named by its team and bundle', () => {
+  assert.equal(readSettings({}).iosAppId, null)
+  assert.equal(readSettings({ IOS_APP_ID: 'ABCDE12345.com.example.app' }).iosAppId, 'ABCDE12345.com.example.app')
+  assert.throws(() => readSettings({ IOS_APP_ID: 'com.example.app' }), /team ID/)
+})
