@@ -2,37 +2,25 @@ import SwiftUI
 
 /// Asks for a handle and signs that account in. Closes itself when that works.
 struct SignInView: View {
-  /// How long to wait for another key before asking for suggestions.
-  private static let pause = Duration.milliseconds(150)
+  let session: Session
 
-  @Environment(Session.self) private var session
   @Environment(\.dismiss) private var dismiss
 
-  @State private var handle = ""
-  @State private var found: [AccountSuggestion] = []
+  @State private var suggestions: Suggestions
   @State private var message: String?
   @State private var signingIn: Task<Void, Never>?
   @FocusState private var isTyping: Bool
 
-  /// Without the @ some people start with, or the space a keyboard can leave at the end.
-  private var typed: String {
-    String(handle.trimmingCharacters(in: .whitespacesAndNewlines).trimmingPrefix("@"))
-  }
-
-  /// A handle typed in full needs no help, and neither does one chosen from the list.
-  private var isComplete: Bool {
-    found.contains { $0.handle == typed.lowercased() }
-  }
-
-  private var shown: [AccountSuggestion] {
-    typed.isEmpty || isComplete ? [] : found
+  init(session: Session) {
+    self.session = session
+    suggestions = Suggestions(session: session)
   }
 
   var body: some View {
     NavigationStack {
       Form {
         Section {
-          TextField("Your Bluesky handle", text: $handle, prompt: Text("you.bsky.social"))
+          TextField("Your Bluesky handle", text: Binding(get: { suggestions.text }, set: suggestions.type), prompt: Text("you.bsky.social"))
             .focused($isTyping)
             .keyboardType(.emailAddress)
             .textInputAutocapitalization(.never)
@@ -40,8 +28,8 @@ struct SignInView: View {
             .submitLabel(.continue)
             .onSubmit(signIn)
             .disabled(signingIn != nil)
-          ForEach(shown) { account in
-            SuggestionRow(account: account) { handle = account.handle }
+          ForEach(suggestions.shown) { account in
+            SuggestionRow(account: account) { suggestions.choose(account) }
           }
         } header: {
           Text("Your Bluesky handle")
@@ -58,7 +46,7 @@ struct SignInView: View {
             Text(signingIn == nil ? "Continue" : "Opening your server…")
               .frame(maxWidth: .infinity)
           }
-          .disabled(typed.isEmpty || signingIn != nil)
+          .disabled(suggestions.handle.isEmpty || signingIn != nil)
         } footer: {
           Text("You’ll enter your password on your account’s own server, and Strandline never sees it. You can use any atproto account.")
         }
@@ -73,6 +61,7 @@ struct SignInView: View {
         ToolbarItem(placement: .cancellationAction) {
           Button("Cancel") {
             signingIn?.cancel()
+            suggestions.dismiss()
             dismiss()
           }
         }
@@ -80,29 +69,17 @@ struct SignInView: View {
     }
     .interactiveDismissDisabled(signingIn != nil)
     .onAppear { isTyping = true }
-    .task(id: typed) { await suggest() }
-  }
-
-  private func suggest() async {
-    if typed.isEmpty { found = [] }
-    guard !typed.isEmpty, !isComplete else { return }
-    try? await Task.sleep(for: Self.pause)
-    if Task.isCancelled { return }
-    // Suggestions are only a help, so when they fail there are none.
-    let answer: SuggestionsResponse? = try? await session.get("/api/suggestions", query: ["q": typed])
-    if Task.isCancelled || signingIn != nil { return }
-    found = answer?.accounts ?? []
-    if !shown.isEmpty { announce("\(shown.count) suggested", priority: .low) }
+    .onDisappear { suggestions.dismiss() }
   }
 
   private func signIn() {
-    guard !typed.isEmpty, signingIn == nil else { return }
+    guard !suggestions.handle.isEmpty, signingIn == nil else { return }
     isTyping = false
-    found = []
+    suggestions.dismiss()
     message = nil
     signingIn = Task {
       do {
-        try await session.signIn(as: typed)
+        try await session.signIn(as: suggestions.handle)
         dismiss()
       } catch is CancellationError {
         // They closed the browser, or said no on their server. They know that already.

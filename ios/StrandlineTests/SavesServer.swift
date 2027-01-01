@@ -3,7 +3,7 @@ import Synchronization
 
 @testable import Strandline
 
-/// Answers for the tests of the list. Answers can be held back, to arrive in another order.
+/// Answers for the tests of the list and of suggestions. Answers can be held back, to arrive in another order.
 nonisolated final class SavesServer: Sendable {
   struct Seen {
     let method: String

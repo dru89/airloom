@@ -97,13 +97,13 @@
       let isSignedIn = [.signedIn, .empty, .readOnly, .ended, .offline].contains(scenario)
       let saves = StubSaves(isEmpty: scenario == .empty)
       return Session(
-        api: API(configuration: configuration { try respond(to: $0, $1, in: scenario, saves) }), store: StubTokenStore(isSignedIn ? "stub" : nil),
+        api: API(configuration: configuration { try await respond(to: $0, $1, in: scenario, saves) }), store: StubTokenStore(isSignedIn ? "stub" : nil),
         openBrowser: { _ in
           URL(string: "https://strandline.link/app/signed-in?" + (scenario == .waiting ? "sign-in=waiting&until=2027-01-09" : "code=stub"))!
         })
     }
 
-    private static func respond(to request: URLRequest, _ body: Data, in scenario: Scenario, _ saves: StubSaves) throws -> (status: Int, body: String) {
+    private static func respond(to request: URLRequest, _ body: Data, in scenario: Scenario, _ saves: StubSaves) async throws -> (status: Int, body: String) {
       if scenario == .offline { throw URLError(.notConnectedToInternet) }
       let hasAccount = scenario != .ended && request.value(forHTTPHeaderField: "Authorization") != nil
       switch request.url!.path() {
@@ -112,7 +112,8 @@
       case "/api/me":
         return (200, hasAccount ? #"{"account":{"did":"did:plc:stub","handle":"you.example.com","canWrite":\#(scenario != .readOnly),"avatarUrl":null}}"# : #"{"account":null}"#)
       case "/api/suggestions":
-        return (200, #"{"accounts":[{"did":"did:plc:stub","handle":"you.example.com","displayName":"You","avatarUrl":null}]}"#)
+        try await Task.sleep(for: .milliseconds(250))  // about as long as the live site takes
+        return (200, suggestions(for: request))
       case "/api/app/login":
         if String(decoding: body, as: UTF8.self).contains("nobody") {
           return (400, #"{"error":"unknown_handle","message":"No account found for nobody.example.com"}"#)
@@ -125,6 +126,16 @@
       default:
         return (204, "")
       }
+    }
+
+    private static func suggestions(for request: URLRequest) -> String {
+      let typed = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "q" }?.value ?? ""
+      let accounts = ["You", "Marina", "Mark", "Marlow", "Martha", "Mary"]
+        .map { (name: $0, handle: "\($0.lowercased()).example.com") }
+        .filter { $0.handle.hasPrefix(typed.lowercased()) }
+        .prefix(4)
+        .map { #"{"did":"did:plc:\#($0.name)","handle":"\#($0.handle)","displayName":"\#($0.name)","avatarUrl":null}"# }
+      return #"{"accounts":[\#(accounts.joined(separator: ","))]}"#
     }
 
     private static func popular(savedByYou: Bool) -> String {
