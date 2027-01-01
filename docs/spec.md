@@ -52,7 +52,7 @@ Rules:
 - **Write with the bookmark's record key.** kipclip looks annotations up by key, not by `subject`. In the live data 98% of annotations share their bookmark's key.
 - **Read by `subject`.** If several annotations name one bookmark, prefer the one with the matching key, then the newest.
 - **Ignore an annotation whose repo differs from its subject's repo.** Otherwise anyone could retitle someone else's save.
-- Write one only when the user types a title, description or note. When both records are new, create them in one `applyWrites` call.
+- Write one only when the user types a title, description or note, or when the page's title can't be read and their browser sent it; see [Titles](#titles). When both records are new, create them in one `applyWrites` call.
 - When editing, change only the fields the user edited and keep the rest, since kipclip may have written them.
 - When deleting a save, delete its annotation too, if one exists. Delete any under other keys as well.
 - Before editing or deleting, read the records from the repo, since the index can be a moment behind another app. An edit fails if the annotation changed after it was read.
@@ -168,6 +168,7 @@ Fetch page titles lazily, for links that are about to be displayed. Backfill bri
 - The API waits up to a second for missing titles, so that most lists arrive complete and titles rarely change on screen. After that it answers with what it has and sets `titlesPending`, so a slow page never holds up the list. The client asks again until that is false. Fetching 24 pages at once, but only 8 from any one site, about 80–90% of the titles in a list from many sites arrived within the second when measured. With 8 in all it was under half. A page for one slow site still fills in as you watch.
 - Signed-out visitors can set off 100 fetches every 10 minutes between them, apart from those for Popular. After that they see the URL. On 2026-12-30, hours after launch, a crawler opened every domain page and set off 10,000 in an hour. That used up the machine's CPU, and had us crawling other sites on its behalf. `robots.txt` also asks crawlers to leave out domain and account pages, and the API gives all bots that name themselves 30 requests a minute between them, since this one had 25 addresses and stayed under every other limit. Past that they get a 429 with `Retry-After`. Pages still load for them, as link previews need those.
 - Use only pages that answer 200, since error and bot-check pages have titles of their own. Leave a failed page alone for a day.
+- Some sites turn the server away and not a browser, such as techdirt.com on 2027-01-01, which answered with a bot check. We don't pose as a browser to get past one. Instead the iOS share sheet sends the title that the browser gave it. If the save has no title of its own, and the page's can't be read within two seconds, it becomes the saver's title. It is in the saver's own record, so a rebuild keeps it and other apps can show it. Like any saver's title, it is never shown on Popular.
 
 ## Comments
 
@@ -342,7 +343,7 @@ JSON only, all under `/api`. The web app has no other way in, so iOS can use the
 | `GET /api/domains/:domain` | The domain's lists, with counts, and which to open given `?list=` |
 | `GET /api/domains/:domain/links` | One list, 50 links at a time: `?list=everyone` or `friends` |
 | `GET /api/accounts/:account` | An account's links by handle or DID, 50 at a time |
-| `POST /api/saves` | Save a link: URL, optional tags, title, description, note. |
+| `POST /api/saves` | Save a link: URL, optional tags, title, description, note. `browserTitle` is used if there is no title and the page's can't be read |
 | `PATCH /api/saves/:rkey` | Edit the saver's title, description, note or tags. Tags are replaced as a whole |
 | `DELETE /api/saves/:rkey` | Delete a community save and its annotation |
 | `GET /api/me`, `POST /api/login`, `GET /api/oauth/callback`, `POST /api/logout` | Session. `POST /api/login` takes an optional `returnTo` path |

@@ -34,6 +34,9 @@ let authDb: ReturnType<typeof openAuthDb>
 let app: ReturnType<typeof createApp>
 let auth: ReturnType<typeof createAuth>
 let address: string | undefined
+/** What every page answers with. Null turns the server away. */
+let pageHtml: string | null
+let pagesRead: number
 /** The signed-in accounts, each time the app says they changed. */
 let viewers: string[][]
 
@@ -49,8 +52,12 @@ beforeEach(() => {
   authDb = openAuthDb(':memory:')
   address = undefined
   auth = createAuth(authDb, { fetch: network, resolveHandle: async (handle) => HANDLES[handle] ?? null })
-  const pages = new PageFetcher(async () => {
-    throw new Error('no pages in this test')
+  pageHtml = null
+  pagesRead = 0
+  const pages = new PageFetcher(async (url) => {
+    pagesRead++
+    const bytes = Buffer.from(pageHtml ?? '<title>Just a moment...</title>')
+    return { url, status: pageHtml === null ? 403 : 200, headers: new Headers({ 'content-type': 'text/html' }), body: bytes.toString(), bytes }
   })
   viewers = []
   const onViewersChanged = () => viewers.push(auth.signedInDids())
@@ -491,6 +498,29 @@ test('saves a link with an annotation under the same key, in one write', async (
   const [save] = await alice.saves()
   assert.equal(save!.saverTitle, 'My title')
   assert.equal(save!.rkey, rkey)
+})
+
+test('uses the browser’s title only when the page’s can’t be read', async () => {
+  const alice = await browser().signIn()
+  const savedAs = async (input: NewSaveRequest) => {
+    const response = await alice.save(input)
+    assert.equal(response.status, 201)
+    return records.get(annotationUri((await response.json()).rkey))?.title
+  }
+  assert.equal(await savedAs({ url: 'https://example.com/blocked', browserTitle: ' From\n Safari ' }), 'From Safari')
+  const [save] = await alice.saves()
+  assert.deepEqual([save!.saverTitle, save!.pageTitle], ['From Safari', null])
+  assert.equal(await savedAs({ url: 'https://example.com/blocked', browserTitle: 'Again' }), 'Again')
+  assert.equal(pagesRead, 1, 'a page that failed is left alone')
+  assert.equal(await savedAs({ url: 'https://example.com/long', browserTitle: 'x'.repeat(2_000) }), `${'x'.repeat(299)}…`, 'never stops a save')
+  assert.equal(await savedAs({ url: 'https://example.com/typed', title: 'Typed', browserTitle: 'From Safari' }), 'Typed')
+  assert.equal(await savedAs({ url: 'https://example.com/empty', browserTitle: '  ' }), undefined)
+
+  pageHtml = '<p>No title'
+  assert.equal(await savedAs({ url: 'https://example.com/untitled', browserTitle: 'From Safari' }), 'From Safari')
+  pageHtml = '<title>Its own</title>'
+  assert.equal(await savedAs({ url: 'https://example.com/open', browserTitle: 'From Safari' }), undefined)
+  assert.equal((await alice.saves())[0]!.pageTitle, 'Its own')
 })
 
 test('writes no annotation when nothing was typed', async () => {

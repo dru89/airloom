@@ -147,3 +147,11 @@ async function serve(t: TestContext, listener: RequestListener): Promise<string>
   })
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
 }
+
+test('gives up on a title that takes too long', async () => {
+  const db = openIndex(':memory:')
+  const pages = new PageFetcher(() => new Promise(() => {}))
+  const started = Date.now()
+  assert.equal(await pages.titleOf(db, 'https://example.com/slow', 50), null)
+  assert.ok(Date.now() - started < 1_000)
+})
