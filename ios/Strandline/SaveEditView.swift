@@ -69,6 +69,7 @@ struct SaveEditView: View {
           Button("Cancel") {
             if edit.wouldLose { ask(.discard) } else { dismiss() }
           }
+          .keyboardShortcut(.cancelAction)
           .disabled(edit.isBusy)
         }
         ToolbarItem(placement: .confirmationAction) {
@@ -76,6 +77,7 @@ struct SaveEditView: View {
             ProgressView()
           } else {
             Button("Save", action: finish)
+              .keyboardShortcut(.return)
           }
         }
       }
@@ -85,6 +87,7 @@ struct SaveEditView: View {
         }
       }
     }
+    .presentationSizing(.form)
     .interactiveDismissDisabled(edit.wouldLose || edit.isBusy)
     .sheet(isPresented: $isSigningIn) { SignInView(session: session) }
     .onChange(of: session.isSignedIn) { _, isSignedIn in

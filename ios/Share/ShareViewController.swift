@@ -67,6 +67,7 @@ private struct ShareView: View {
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
             Button("Close", action: close)
+              .keyboardShortcut(.cancelAction)
           }
         }
       }

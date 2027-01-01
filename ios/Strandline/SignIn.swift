@@ -1,5 +1,5 @@
 import CryptoKit
-import Foundation
+import UIKit
 
 /// Proves that the app collecting a sign-in is the one that started it.
 struct SignInSecret {
@@ -59,7 +59,8 @@ enum SignInResult: Equatable {
 enum SignInProblem: LocalizedError, Equatable {
   case failed
   case waiting(until: String?)
-  case notKept
+  /// The device, as iPhone or iPad, couldn’t store the token.
+  case notKept(on: String)
 
   var errorDescription: String? {
     switch self {
@@ -71,8 +72,8 @@ enum SignInProblem: LocalizedError, Equatable {
       } else {
         "Strandline has no room for new people right now, but you’re in line for a place. It can’t message you, so sign in again another day to check."
       }
-    case .notKept:
-      "This iPhone couldn’t store your sign-in. Try again."
+    case .notKept(let device):
+      "This \(device) couldn’t store your sign-in. Try again."
     }
   }
 
@@ -103,7 +104,7 @@ extension Session {
         await api.send("POST", "/api/app/session", body: AppSessionRequest(code: code, secret: secret.text)))
       guard start(with: collected.token) else {
         _ = try? await api.send("POST", "/api/logout", token: collected.token)
-        throw SignInProblem.notKept
+        throw SignInProblem.notKept(on: UIDevice.current.model)
       }
       await refresh()
     }

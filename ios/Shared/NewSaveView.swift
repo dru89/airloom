@@ -99,6 +99,7 @@ struct NewSaveView: View {
         Button(form.takesWords ? "Cancel" : "Close") {
           if form.wouldLose { ask(.discard) } else { close() }
         }
+        .keyboardShortcut(.cancelAction)
         .disabled(form.phase == .sending)
       }
       if form.phase == .sending {
@@ -109,6 +110,7 @@ struct NewSaveView: View {
       } else if form.isSignedIn, !form.isReadOnly {
         ToolbarItem(placement: .confirmationAction) {
           Button("Save", action: finish)
+            .keyboardShortcut(.return)
             .disabled(!form.canSave)
         }
       }

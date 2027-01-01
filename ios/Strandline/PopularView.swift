@@ -2,12 +2,14 @@ import SwiftUI
 
 struct PopularView: View {
   @Binding var sheet: AccountSheet?
+  let isShown: Bool
 
   private static let shownLinks = 5
   private static let buildNumber =
     Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
 
   @Environment(Session.self) private var session
+  @Environment(\.horizontalSizeClass) private var sizeClass
 
   /// Nil until they have been loaded once.
   @State private var links: [PopularLink]?
@@ -17,10 +19,13 @@ struct PopularView: View {
     NavigationStack {
       content
         .navigationTitle("Strandline")
+        // At the far side of a wide window it would be nowhere near the list.
+        .navigationBarTitleDisplayMode(sizeClass == .regular ? .inline : .automatic)
         .toolbar { AccountButton(sheet: $sheet) }
     }
     // Which links are marked depends on who is signed in.
     .task(id: session.visit) { await load() }
+    .focusedSceneValue(\.pageActions, isShown && sheet == nil ? PageActions(refresh: { Task { await refresh() } }) : nil)
   }
 
   @ViewBuilder
@@ -54,10 +59,8 @@ struct PopularView: View {
           Text("Build \(Self.buildNumber)")
         }
       }
-      .refreshable {
-        await session.refresh()
-        await load()
-      }
+      .readableWidth()
+      .refreshable { await refresh() }
     } else if let problem {
       ContentUnavailableView {
         Label("Couldn’t load popular links", systemImage: "exclamationmark.triangle")
@@ -71,6 +74,11 @@ struct PopularView: View {
     } else {
       ProgressView("Loading popular links…")
     }
+  }
+
+  private func refresh() async {
+    await session.refresh()
+    await load()
   }
 
   private func load() async {

@@ -94,9 +94,11 @@ The live site also has a dashboard in Fly's Grafana. To add it, open https://fly
 
 ## The iOS app
 
-`ios/` has an app for iOS 26 or later. It shows popular links and, once you sign in, your saves, which you can search, narrow by tag or domain, edit and remove. It also adds Strandline to the share sheet, to save a link from Safari or another app. Open `ios/Strandline.xcodeproj` in Xcode 27 or later, or run its tests:
+`ios/` has an app for iPhone and iPad, with iOS 26 or later. It shows popular links and, once you sign in, your saves, which you can search, narrow by tag or domain, edit and remove. It also adds Strandline to the share sheet, to save a link from Safari or another app. Open `ios/Strandline.xcodeproj` in Xcode 27 or later, or run its tests:
 
     xcodebuild test -project ios/Strandline.xcodeproj -scheme Strandline -destination 'platform=iOS Simulator,name=iPhone 17'
+
+The layout goes by the size of the window, not by the device, since an iPad's windows can be resized. Check changes to it in a narrow window as well as a wide one, and run the tests on an iPad too. The app keeps to one window, because its search and its open editor belong to the whole app.
 
 The app uses the live site, so a save edited or removed in it is really changed in your account, where anyone can see it. Use the test account. To see a debug build with made-up data instead, set `STRANDLINE_STUB` to one of the scenarios in `ios/Shared/StubServer.swift`.
 

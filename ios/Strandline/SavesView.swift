@@ -3,21 +3,32 @@ import SwiftUI
 /// The signed-in account's saves. Signed out, it says what the page is for.
 struct SavesView: View {
   @Binding var sheet: AccountSheet?
+  let isShown: Bool
   let showPopular: () -> Void
 
   @Environment(Session.self) private var session
   @Environment(SavesList.self) private var list
+  @Environment(SearchKey.self) private var searchKey
+  @Environment(\.horizontalSizeClass) private var sizeClass
+  @Environment(\.dynamicTypeSize) private var textSize
 
   @State private var isPickingTag = false
+  @State private var width: CGFloat = 0
+  @State private var isSearching = false
+  @FocusState private var isTypingSearch: Bool
+
+  private var hasTags: Bool { session.isSignedIn && !list.tags.isEmpty }
+  private var tagsFitBeside: Bool { Width.fitsColumn(in: width, sizeClass: sizeClass, textSize: textSize) }
 
   var body: some View {
     @Bindable var list = list
     NavigationStack {
       Group {
         if session.isSignedIn {
-          SavesListView(showPopular: showPopular)
+          SavesListView(searchFitsInBar: Width.fitsSearch(in: width, sizeClass: sizeClass), isSearching: $isSearching, showPopular: showPopular)
+            .searchFocused($isTypingSearch)
             .toolbar {
-              if !list.tags.isEmpty {
+              if hasTags, !tagsFitBeside {
                 ToolbarItem(placement: .topBarLeading) {
                   Button("Your tags", systemImage: "tag") { isPickingTag = true }
                 }
@@ -30,13 +41,34 @@ struct SavesView: View {
       .navigationTitle("Your saves")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { AccountButton(sheet: $sheet) }
+      .inspector(isPresented: .constant(hasTags && tagsFitBeside)) {
+        TagList(isBeside: true)
+          .inspectorColumnWidth(280)
+      }
+      // The system leaves the space behind the bar white once there can be a column.
+      .background(Color(.systemGroupedBackground), ignoresSafeAreaEdges: .all)
     }
+    .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
     // These are out here so that an open editor outlives a sign-in that ends.
     .sheet(item: $list.editing) { SaveEditView(edit: $0) }
     .sheet(isPresented: $isPickingTag) { TagPicker() }
     .onAppear { list.appear() }
     .onDisappear { list.disappear() }
     .onChange(of: session.isSignedIn) { isPickingTag = false }
+    .onChange(of: tagsFitBeside) { isPickingTag = false }
+    .focusedSceneValue(\.pageActions, actions)
+    .onChange(of: actions != nil, initial: true) { searchKey.search = actions?.search }
+  }
+
+  /// None under a sheet, or on the other tab.
+  private var actions: PageActions? {
+    guard isShown, session.isSignedIn, sheet == nil, list.editing == nil, !isPickingTag else { return nil }
+    return PageActions(
+      refresh: { Task { await list.refresh() } },
+      search: {
+        isSearching = true
+        isTypingSearch = true  // it can be open already, with the keyboard put away
+      })
   }
 
   private var signedOut: some View {
@@ -54,14 +86,20 @@ struct SavesView: View {
         }
       }
     }
+    .readableWidth()
   }
 }
 
 private struct SavesListView: View {
+  let searchFitsInBar: Bool
+  @Binding var isSearching: Bool
   let showPopular: () -> Void
+
+  private static let narrowedPlace = "narrowed"
 
   @Environment(Session.self) private var session
   @Environment(SavesList.self) private var list
+  @State private var place = Place<OwnSave.ID>()
 
   var body: some View {
     @Bindable var list = list
@@ -74,6 +112,7 @@ private struct SavesListView: View {
       if let narrowed {
         Section {
           narrowed
+            .id(Self.narrowedPlace)
           Button("Show all saves") { list.showAll() }
         }
       }
@@ -91,7 +130,11 @@ private struct SavesListView: View {
         }
         ForEach(SavePeriod.group(saves)) { period in
           Section(period.name) {
-            ForEach(period.saves) { SaveRow(save: $0) }
+            ForEach(period.saves) { save in
+              SaveRow(save: save)
+                .onScrollVisibilityChange(threshold: 0.5) { place.see(save.id, $0) }
+                .onDisappear { place.see(save.id, false) }
+            }
           }
         }
         if list.hasMore { more }
@@ -101,7 +144,9 @@ private struct SavesListView: View {
         }
       }
     }
-    .searchable(text: $list.text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search your saves")
+    .readableWidth()
+    .keepsPlace(place, among: list.saves?.map(\.id) ?? [], top: narrowed == nil ? list.saves?.first?.id : Self.narrowedPlace)
+    .searchable(text: $list.text, isPresented: $isSearching, placement: searchFitsInBar ? .toolbar : .navigationBarDrawer(displayMode: .always), prompt: "Search your saves")
     .textInputAutocapitalization(.never)
     .autocorrectionDisabled()
     .refreshable { await list.refresh() }

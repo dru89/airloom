@@ -34,9 +34,11 @@ struct AccountView: View {
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
           Button("Done") { dismiss() }
+            .keyboardShortcut(.cancelAction)
         }
       }
     }
+    .presentationSizing(.form)
     .task { await session.refresh() }
     .onChange(of: session.isSignedIn) { _, isSignedIn in
       if !isSignedIn { dismiss() }
