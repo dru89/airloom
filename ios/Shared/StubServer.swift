@@ -103,6 +103,13 @@
       return session(in: scenario)
     }
 
+    /// For the share extension.
+    @MainActor
+    static func session(toSave link: SharedLink) -> Session {
+      let asked = URLComponents(string: link.url)?.queryItems?.first { $0.name == "stub" }?.value
+      return session(in: asked.flatMap(Scenario.init) ?? .signedIn)
+    }
+
     @MainActor
     private static func session(in scenario: Scenario) -> Session {
       let isSignedIn = ![.signedOut, .waiting].contains(scenario)
