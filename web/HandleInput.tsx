@@ -1,10 +1,10 @@
-import { type KeyboardEvent, useEffect, useState } from 'react'
+import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
 import type { AccountSuggestion, SuggestionsResponse } from '../shared/api.ts'
 import { call } from './api.ts'
 import { Face } from './Face.tsx'
 
-/** How long to wait for another key before asking. */
-const PAUSE_MS = 150
+/** The least time between requests. They go on while someone types, so that they needn't stop to see any. */
+const BETWEEN_MS = 150
 const LIST = 'handle-suggestions'
 const optionId = (index: number) => `${LIST}-${index}`
 
@@ -14,31 +14,36 @@ export function HandleInput({ name, label }: { name: string; label: string }) {
   /** What to find suggestions for. Empty once one is chosen or the list is dismissed. */
   const [typed, setTyped] = useState('')
   const [found, setFound] = useState<AccountSuggestion[]>([])
-  const [active, setActive] = useState(-1)
+  /** The account picked out with the arrow keys or pointer. It stays picked out if newer answers have it too. */
+  const [activeDid, setActiveDid] = useState<string | null>(null)
+  const askedAt = useRef(-Infinity)
+  /** Requests are numbered, so that an answer never replaces one to a later request. */
+  const asked = useRef(0)
+  const settled = useRef(0)
 
   useEffect(() => {
-    if (!typed) return setFound([])
-    const asking = new AbortController()
+    if (!typed) return
     const timer = setTimeout(async () => {
-      const answer = await call<SuggestionsResponse>('GET', `/api/suggestions?${new URLSearchParams({ q: typed })}`, undefined, asking.signal).catch(() => null)
-      if (asking.signal.aborted) return
+      askedAt.current = performance.now()
+      const turn = ++asked.current
+      const answer = await call<SuggestionsResponse>('GET', `/api/suggestions?${new URLSearchParams({ q: typed })}`).catch(() => null)
+      if (turn <= settled.current) return
+      settled.current = turn
       setFound(answer?.accounts ?? [])
-      setActive(-1)
-    }, PAUSE_MS)
-    return () => {
-      clearTimeout(timer)
-      asking.abort()
-    }
+    }, askedAt.current + BETWEEN_MS - performance.now())
+    return () => clearTimeout(timer)
   }, [typed])
 
   // A handle typed in full needs no help, and the list would cover the button.
   const isComplete = found.some(({ handle }) => handle === typed.replace(/^@/, '').toLowerCase())
   const shown = typed && !isComplete ? found : []
+  const active = shown.findIndex(({ did }) => did === activeDid)
 
   function dismiss() {
+    settled.current = asked.current // so that answers still to come don't bring the list back
     setTyped('')
     setFound([])
-    setActive(-1)
+    setActiveDid(null)
   }
   function choose({ handle }: AccountSuggestion) {
     setValue(handle)
@@ -62,7 +67,8 @@ export function HandleInput({ name, label }: { name: string; label: string }) {
       event.preventDefault()
       // One stop past either end is the field itself.
       const stops = shown.length + 1
-      setActive((active + 1 + (event.key === 'ArrowDown' ? 1 : stops - 1)) % stops - 1)
+      const next = (active + 1 + (event.key === 'ArrowDown' ? 1 : stops - 1)) % stops - 1
+      setActiveDid(shown[next]?.did ?? null)
     }
   }
 
@@ -86,8 +92,11 @@ export function HandleInput({ name, label }: { name: string; label: string }) {
           aria-controls={LIST}
           aria-activedescendant={shown[active] ? optionId(active) : undefined}
           onChange={(event) => {
-            setValue(event.target.value)
-            setTyped(event.target.value.trim())
+            const text = event.target.value
+            setValue(text)
+            setActiveDid(null)
+            if (text.trim()) setTyped(text.trim())
+            else dismiss()
           }}
           onKeyDown={onKeyDown}
           onBlur={dismiss}
@@ -100,7 +109,7 @@ export function HandleInput({ name, label }: { name: string; label: string }) {
             id={optionId(i)}
             role="option"
             aria-selected={i === active}
-            onPointerMove={() => setActive(i)}
+            onPointerMove={() => setActiveDid(account.did)}
             onMouseDown={(event) => event.preventDefault()} // keeps the cursor in the field
             onClick={() => choose(account)}
           >

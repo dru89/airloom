@@ -269,7 +269,7 @@ Hosted, the return address is `https://strandline.link/app/signed-in`. Only an a
 
 ### Signing in
 
-As someone types their handle, up to four accounts are suggested. The server asks Bluesky's public API for them, so Bluesky sees what was typed but not who typed it. A handle Bluesky doesn't know can still be typed in full.
+As someone types their handle, up to four accounts are suggested, starting with the first character and without waiting for a pause. The server asks Bluesky's public API for them, so Bluesky sees what was typed but not who typed it. A handle Bluesky doesn't know can still be typed in full.
 
 There is no separate sign-in page. Pressing "Sign in", or Save while signed out, opens the form over the page they're on. Signed out, Popular starts with a short pitch: what Friends and Your saves are for, and a button to sign in. Without it nothing on the page gave a reason to. The tabs show too, and Friends and Your saves have the form in place of their contents, with a line on what the page is for and the top of Popular beside it.
 
