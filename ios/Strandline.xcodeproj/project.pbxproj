@@ -32,6 +32,11 @@
 			path = StrandlineTests;
 			sourceTree = "<group>";
 		};
+		5A000000000000000000002F /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -56,6 +61,7 @@
 			isa = PBXGroup;
 			children = (
 				5A0000000000000000000002 /* Strandline */,
+				5A000000000000000000002F /* Shared */,
 				5A0000000000000000000012 /* StrandlineTests */,
 				5A0000000000000000000005 /* Products */,
 			);
@@ -87,6 +93,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				5A0000000000000000000002 /* Strandline */,
+				5A000000000000000000002F /* Shared */,
 			);
 			name = Strandline;
 			productName = Strandline;

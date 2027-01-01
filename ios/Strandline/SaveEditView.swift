@@ -16,7 +16,6 @@ struct SaveEditView: View {
   @State private var question: Question?
   @State private var isAsking = false
   @State private var isSigningIn = false
-  @FocusState private var isTypingTag: Bool
 
   var body: some View {
     NavigationStack {
@@ -43,12 +42,8 @@ struct SaveEditView: View {
           }
         }
 
-        Section("Why keep it?") {
-          TextField("Why keep it?", text: $edit.note, prompt: Text("Your note"), axis: .vertical)
-            .lineLimit(3...)
-            .accessibilityLabel("Why keep it?")  // a field of several lines doesn't say its own
-        }
-        tags
+        NoteSection(note: $edit.note)
+        TagSection(tags: edit.tags)
         Section("Title") {
           TextField("Title", text: $edit.title, prompt: Text(edit.save.pageTitle ?? "Your title"), axis: .vertical)
             .accessibilityLabel("Title")
@@ -105,46 +100,6 @@ struct SaveEditView: View {
     return [edit.save.domain, saved].compactMap(\.self).joined(separator: ", ")
   }
 
-  private var tags: some View {
-    Section("Tags") {
-      TextField("Find or add a tag", text: $edit.newTag)
-        .focused($isTypingTag)
-        .textInputAutocapitalization(.never)
-        .autocorrectionDisabled()
-        .submitLabel(.done)
-        .onSubmit {
-          guard !edit.newTag.isEmpty else { return }
-          edit.addTyped()
-          isTypingTag = true
-        }
-        .onChange(of: edit.newTag) { _, typed in
-          if typed.contains(",") { edit.addTyped() }
-        }
-      if !edit.shownTags.isEmpty || edit.addable != nil {
-        Flow {
-          if let new = edit.addable {
-            Button { edit.addTyped() } label: { TagLabel(name: "+ Add “\(new)”") }
-              .accessibilityLabel("Add the tag \(new)")
-          }
-          ForEach(edit.shownTags, id: \.self) { tag in
-            let isChosen = edit.tags.contains(tag)
-            Button { edit.toggle(tag) } label: { TagLabel(name: tag, count: edit.count(of: tag), isChosen: isChosen) }
-              .accessibilityLabel(tag)
-              .accessibilityValue(edit.count(of: tag).map { "On \($0) of your saves" } ?? "")
-              .accessibilityAddTraits(isChosen ? .isSelected : [])
-          }
-          if edit.hiddenTags > 0 {
-            Text("\(edit.hiddenTags) more")
-              .font(.subheadline)
-              .foregroundStyle(.secondary)
-              .padding(.vertical, 6)
-          }
-        }
-        .buttonStyle(.borderless)
-      }
-    }
-  }
-
   // MARK: Questions
 
   private func ask(_ question: Question) {
@@ -174,11 +129,11 @@ struct SaveEditView: View {
       Button("Discard", role: .destructive) { dismiss() }
     case .leftover:
       Button("Add and save") {
-        edit.addTyped()
+        edit.tags.addTyped()
         save()
       }
       Button("Save without it") {
-        edit.newTag = ""
+        edit.tags.typed = ""
         save()
       }
       Button("Keep editing", role: .cancel) {}
@@ -187,8 +142,7 @@ struct SaveEditView: View {
 
   /// A tag that was typed and not added may be a search, or may be one someone thinks they added.
   private func finish() {
-    let typed = edit.newTag.trimmingCharacters(in: .whitespacesAndNewlines)
-    if typed.isEmpty { save() } else { ask(.leftover(typed)) }
+    if edit.tags.isFinding { ask(.leftover(edit.tags.typed.trimmed)) } else { save() }
   }
 
   private func save() {

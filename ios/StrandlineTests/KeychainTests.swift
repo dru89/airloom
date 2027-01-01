@@ -10,10 +10,10 @@ struct KeychainTests {
     let store = KeychainTokenStore(service: "link.strandline.tests")
     store.delete()
     defer { store.delete() }
-    #expect(store.read() == nil)
+    #expect(try store.read() == nil)
     #expect(store.save("first"))
     #expect(store.save("second"))
-    #expect(KeychainTokenStore(service: "link.strandline.tests").read() == "second")
+    #expect(try KeychainTokenStore(service: "link.strandline.tests").read() == "second")
 
     var found: CFTypeRef?
     let query: [CFString: Any] = [
@@ -25,6 +25,6 @@ struct KeychainTests {
     #expect(item[kSecAttrAccessible] as? String == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
 
     store.delete()
-    #expect(store.read() == nil)
+    #expect(try store.read() == nil)
   }
 }

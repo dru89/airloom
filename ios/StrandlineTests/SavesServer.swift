@@ -1,5 +1,6 @@
 import Foundation
 import Synchronization
+import Testing
 
 @testable import Strandline
 
@@ -34,7 +35,10 @@ nonisolated final class SavesServer: Sendable {
   func release(_ part: String) { held.withLock { $0.removeAll { $0 == part } } }
 
   @MainActor
-  func session(token: String? = "token") -> Session {
+  func session(token: String? = "token") -> Session { session(keeping: StubTokenStore(token)) }
+
+  @MainActor
+  func session(keeping store: StubTokenStore) -> Session {
     let configuration = StubServer.configuration { [self] request, body in
       let url = request.url!
       let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
@@ -48,7 +52,7 @@ nonisolated final class SavesServer: Sendable {
       while held.withLock({ $0.contains { name.contains($0) } }) { try await Task.sleep(for: .milliseconds(2)) }
       return try result.get()
     }
-    return Session(api: API(configuration: configuration), store: StubTokenStore(token)) { _ in
+    return Session(api: API(configuration: configuration), store: store) { _ in
       URL(string: "https://strandline.link/app/signed-in?code=code")!
     }
   }
@@ -81,4 +85,12 @@ nonisolated final class SavesServer: Sendable {
   static func problem(_ status: Int, _ code: String, _ message: String) -> (Int, String) {
     (status, #"{"error":"\#(code)","message":"\#(message)"}"#)
   }
+}
+
+func until(_ isTrue: () -> Bool, _ location: SourceLocation = #_sourceLocation) async {
+  for _ in 0..<1000 {
+    if isTrue() { return }
+    try? await Task.sleep(for: .milliseconds(5))
+  }
+  Issue.record("Waited too long", sourceLocation: location)
 }
