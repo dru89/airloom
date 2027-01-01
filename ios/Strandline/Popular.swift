@@ -12,16 +12,8 @@ struct PopularLink: Decodable, Identifiable {
 
   let url: String
   let pageTitle: String?
+  let savedByYou: Bool
   let savers: [Saver]
 
   var id: String { url }
-}
-
-func fetchPopular() async throws -> [PopularLink] {
-  let endpoint = URL(string: "https://strandline.link/api/popular")!
-  let (data, response) = try await URLSession.shared.data(from: endpoint)
-  guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-    throw URLError(.badServerResponse)
-  }
-  return try JSONDecoder().decode(PopularResponse.self, from: data).links
 }
