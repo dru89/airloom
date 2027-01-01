@@ -504,4 +504,120 @@ struct SavesListTests {
     #expect(list.editing === edit && edit.problem?.contains("connection") == true)
     #expect(list.saves?.count == 2)
   }
+
+  // MARK: Removing from the list
+
+  private func removals(_ server: SavesServer) -> Int { server.requests.count { $0.method == "DELETE" } }
+
+  @Test func asksBeforeRemoving() async throws {
+    let server = Self.changeable(tags: ["design", "ui"])
+    let (list, _) = await shown(server)
+    let save = try #require(list.saves?.first)
+    list.askToRemove(save)
+    #expect(list.isAskingToRemove && list.removal?.save == save)
+    #expect(list.removal?.removalWarning == "This also deletes your note and tags.")
+    #expect(list.saves?.count == 2 && !list.isWorking && list.editing == nil)
+
+    // Nothing else starts until there is an answer.
+    let asked = list.removal
+    await list.edit(save)
+    list.askToRemove(save)
+    #expect(list.editing == nil && list.removal === asked)
+    #expect(removals(server) == 0)
+  }
+
+  @Test func keepingASaveChangesNothing() async throws {
+    let server = Self.changeable()
+    let (list, _) = await shown(server)
+    await until { !list.tags.isEmpty }
+    let save = try #require(list.saves?.first)
+    let before = server.requests.count
+    list.askToRemove(save)
+    list.isAskingToRemove = false
+    await settle()
+    #expect(server.requests.count == before && list.saves?.count == 2 && list.problem(with: save) == nil)
+    await list.edit(save)
+    #expect(list.editing != nil)
+  }
+
+  @Test func removesFromTheListOnce() async throws {
+    let server = Self.changeable()
+    let (list, _) = await shown(server)
+    let save = try #require(list.saves?.first)
+    let semble = try #require(list.saves?.last)
+    list.askToRemove(save)
+    list.isAskingToRemove = false
+    let removal = try #require(list.removal)
+    server.hold("DELETE")
+    let removing = Task { await list.remove(removal) }
+    await until { removals(server) == 1 }
+    #expect(list.isWorking(on: save) && !list.isWorking(on: semble))  // which has the same key
+    #expect(list.saves?.count == 2)
+    await list.remove(removal)
+    list.askToRemove(save)
+    await list.edit(save)
+    #expect(!list.isAskingToRemove && list.editing == nil)
+    server.release("DELETE")
+    await removing.value
+    #expect(removals(server) == 1 && !list.isWorking)
+    #expect(list.saves?.map(\.source) == ["semble"])
+  }
+
+  @Test func aFailedRemovalFromTheListSaysWhy() async throws {
+    let server = Self.changeable()
+    let (list, _) = await shown(server)
+    let save = try #require(list.saves?.first)
+    list.askToRemove(save)
+    list.isAskingToRemove = false
+    server.answer { request in
+      switch request.path {
+      case "/api/saves/a": Server.problem(502, "upstream_failed", "Try again")
+      case "/api/tags": Server.tags()
+      default: Server.list([Server.save("a", note: "Old"), Server.save("a", source: "semble")])
+      }
+    }
+    await list.remove(try #require(list.removal))
+    await settle()
+    #expect(removals(server) == 1)  // it isn't tried again by itself
+    #expect(list.saves?.count == 2 && !list.isWorking)
+    #expect(list.saves?.map(list.problem) == ["Try again", nil])
+
+    list.askToRemove(save)
+    #expect(list.isAskingToRemove && list.problem(with: save) == nil)
+  }
+
+  @Test func neverRemovesAsAnotherAccount() async throws {
+    let server = Self.changeable()
+    let (list, session) = await shown(server)
+    list.askToRemove(try #require(list.saves?.first))
+    let removal = try #require(list.removal)
+    await session.signOut()
+    #expect(!list.isAskingToRemove && list.removal == nil)
+
+    server.answer { request in
+      switch request.path {
+      case "/api/app/login": (200, #"{"url":"https://server.example"}"#)
+      case "/api/app/session": (200, #"{"token":"other"}"#)
+      case "/api/me": Server.me("b")
+      case "/api/tags": Server.tags()
+      default: Server.list([Server.save("a")])
+      }
+    }
+    try await session.signIn(as: "b.example.com")
+    await until { list.saves != nil }
+    await list.remove(removal)  // from an alert that was still closing
+    #expect(removals(server) == 0 && keys(list) == ["a"])
+    #expect(removal.problem?.contains("belongs to") == true)
+  }
+
+  @Test func doesNotAskAboutASaveItCannotRemove() async throws {
+    let server = Self.changeable()
+    let (list, _) = await shown(server)
+    list.askToRemove(try #require(list.saves?.last))  // from Semble
+    #expect(!list.isAskingToRemove && list.removal == nil)
+
+    let (readOnly, _) = await shown(Server(answer: Self.paged(["a"], me: Server.me(canWrite: false))))
+    readOnly.askToRemove(try #require(readOnly.saves?.first))
+    #expect(!readOnly.isAskingToRemove && readOnly.removal == nil)
+  }
 }
