@@ -45,4 +45,8 @@ struct SignInTests {
   func waitingWithoutADaySaysAnotherDay(until: String?) {
     #expect(SignInProblem.waiting(until: until).errorDescription?.contains("another day") == true)
   }
+
+  @Test func namesTheDeviceThatCouldNotKeepTheSignIn() {
+    #expect(SignInProblem.notKept(on: "iPad").errorDescription == "This iPad couldn’t store your sign-in. Try again.")
+  }
 }
