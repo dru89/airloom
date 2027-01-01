@@ -60,17 +60,23 @@ struct API {
   }
 
   private static func url(_ path: String, _ query: [String: String]) -> URL {
-    var parts = URLComponents(url: site.appending(path: path), resolvingAgainstBaseURL: false)!
-    if !query.isEmpty {
-      parts.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
-      // URLComponents leaves a plus as it is, and the server would read it as a space.
-      parts.percentEncodedQuery = parts.percentEncodedQuery?.replacing("+", with: "%2B")
-    }
-    return parts.url!
+    let page = site.appending(path: path)
+    return query.isEmpty ? page : page.asking(query)
   }
 
   private struct ErrorResponse: Decodable {
     let error: String
     let message: String
+  }
+}
+
+extension URL {
+  /// This address with a query.
+  func asking(_ query: [String: String]) -> URL {
+    var parts = URLComponents(url: self, resolvingAgainstBaseURL: false)!
+    parts.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+    // URLComponents leaves a plus as it is, and a server would read it as a space.
+    parts.percentEncodedQuery = parts.percentEncodedQuery?.replacing("+", with: "%2B")
+    return parts.url!
   }
 }
