@@ -3,15 +3,19 @@ import SwiftUI
 /// The signed-in account's saves. Signed out, it says what the page is for.
 struct SavesView: View {
   @Binding var sheet: AccountSheet?
+  let isShown: Bool
   let showPopular: () -> Void
 
   @Environment(Session.self) private var session
   @Environment(SavesList.self) private var list
+  @Environment(SearchKey.self) private var searchKey
   @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.dynamicTypeSize) private var textSize
 
   @State private var isPickingTag = false
   @State private var width: CGFloat = 0
+  @State private var isSearching = false
+  @FocusState private var isTypingSearch: Bool
 
   private var hasTags: Bool { session.isSignedIn && !list.tags.isEmpty }
   private var tagsFitBeside: Bool { Width.fitsColumn(in: width, sizeClass: sizeClass, textSize: textSize) }
@@ -21,7 +25,8 @@ struct SavesView: View {
     NavigationStack {
       Group {
         if session.isSignedIn {
-          SavesListView(searchFitsInBar: Width.fitsSearch(in: width, sizeClass: sizeClass), showPopular: showPopular)
+          SavesListView(searchFitsInBar: Width.fitsSearch(in: width, sizeClass: sizeClass), isSearching: $isSearching, showPopular: showPopular)
+            .searchFocused($isTypingSearch)
             .toolbar {
               if hasTags, !tagsFitBeside {
                 ToolbarItem(placement: .topBarLeading) {
@@ -51,6 +56,19 @@ struct SavesView: View {
     .onDisappear { list.disappear() }
     .onChange(of: session.isSignedIn) { isPickingTag = false }
     .onChange(of: tagsFitBeside) { isPickingTag = false }
+    .focusedSceneValue(\.pageActions, actions)
+    .onChange(of: actions != nil, initial: true) { searchKey.search = actions?.search }
+  }
+
+  /// None under a sheet, or on the other tab.
+  private var actions: PageActions? {
+    guard isShown, session.isSignedIn, sheet == nil, list.editing == nil, !isPickingTag else { return nil }
+    return PageActions(
+      refresh: { Task { await list.refresh() } },
+      search: {
+        isSearching = true
+        isTypingSearch = true  // it can be open already, with the keyboard put away
+      })
   }
 
   private var signedOut: some View {
@@ -74,6 +92,7 @@ struct SavesView: View {
 
 private struct SavesListView: View {
   let searchFitsInBar: Bool
+  @Binding var isSearching: Bool
   let showPopular: () -> Void
 
   private static let narrowedPlace = "narrowed"
@@ -127,7 +146,7 @@ private struct SavesListView: View {
     }
     .readableWidth()
     .keepsPlace(place, among: list.saves?.map(\.id) ?? [], top: narrowed == nil ? list.saves?.first?.id : Self.narrowedPlace)
-    .searchable(text: $list.text, placement: searchFitsInBar ? .toolbar : .navigationBarDrawer(displayMode: .always), prompt: "Search your saves")
+    .searchable(text: $list.text, isPresented: $isSearching, placement: searchFitsInBar ? .toolbar : .navigationBarDrawer(displayMode: .always), prompt: "Search your saves")
     .textInputAutocapitalization(.never)
     .autocorrectionDisabled()
     .refreshable { await list.refresh() }

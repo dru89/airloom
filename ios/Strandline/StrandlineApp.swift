@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct StrandlineApp: App {
+  @UIApplicationDelegateAdaptor private var searchKey: SearchKey
   @Environment(\.scenePhase) private var scenePhase
   @State private var session: Session
   @State private var saves: SavesList
@@ -21,7 +22,9 @@ struct StrandlineApp: App {
       MainView()
         .environment(session)
         .environment(saves)
+        .environment(searchKey)
     }
+    .commands { PageCommands() }
     .onChange(of: scenePhase, initial: true) { _, phase in
       guard phase == .active else { return }
       // While the app was away, the share extension may have saved something, or found that the sign-in

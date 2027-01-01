@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PopularView: View {
   @Binding var sheet: AccountSheet?
+  let isShown: Bool
 
   private static let shownLinks = 5
   private static let buildNumber =
@@ -24,6 +25,7 @@ struct PopularView: View {
     }
     // Which links are marked depends on who is signed in.
     .task(id: session.visit) { await load() }
+    .focusedSceneValue(\.pageActions, isShown && sheet == nil ? PageActions(refresh: { Task { await refresh() } }) : nil)
   }
 
   @ViewBuilder

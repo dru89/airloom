@@ -69,6 +69,7 @@ struct SaveEditView: View {
           Button("Cancel") {
             if edit.wouldLose { ask(.discard) } else { dismiss() }
           }
+          .keyboardShortcut(.cancelAction)
           .disabled(edit.isBusy)
         }
         ToolbarItem(placement: .confirmationAction) {
@@ -76,6 +77,7 @@ struct SaveEditView: View {
             ProgressView()
           } else {
             Button("Save", action: finish)
+              .keyboardShortcut(.return)
           }
         }
       }

@@ -64,6 +64,7 @@ struct SignInView: View {
             suggestions.dismiss()
             dismiss()
           }
+          .keyboardShortcut(.cancelAction)
         }
       }
     }
