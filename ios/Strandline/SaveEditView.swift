@@ -91,7 +91,7 @@ struct SaveEditView: View {
       }
     }
     .interactiveDismissDisabled(edit.wouldLose || edit.isBusy)
-    .sheet(isPresented: $isSigningIn) { SignInView() }
+    .sheet(isPresented: $isSigningIn) { SignInView(session: session) }
     .onChange(of: session.isSignedIn) { _, isSignedIn in
       if isSignedIn { edit.problem = nil }
     }

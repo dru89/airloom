@@ -4,6 +4,7 @@ import SwiftUI
 struct MainView: View {
   enum Page { case popular, saves }
 
+  @Environment(Session.self) private var session
   @State private var page = Page.popular
   @State private var sheet: AccountSheet?
 
@@ -18,7 +19,7 @@ struct MainView: View {
     }
     .sheet(item: $sheet) { sheet in
       switch sheet {
-      case .signIn: SignInView()
+      case .signIn: SignInView(session: session)
       case .account: AccountView()
       }
     }
