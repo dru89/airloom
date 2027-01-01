@@ -189,6 +189,8 @@ export interface NewSaveRequest {
   url: string
   tags?: string[]
   title?: string
+  /** What the viewer's browser calls the page. Becomes the title if none is given and the server can't read the page's own. */
+  browserTitle?: string
   description?: string
   note?: string
 }

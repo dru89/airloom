@@ -148,5 +148,7 @@ export const PAGE_CONCURRENCY = 24
 export const PAGE_CONCURRENCY_PER_HOST = 8
 /** How long a list waits for missing titles. Most arrive in time, so few change on screen. */
 export const TITLE_WAIT_MS = 1_000
+/** How long a save that came with its browser's title waits to see whether that is needed. */
+export const SAVE_TITLE_WAIT_MS = 2_000
 /** How long to leave a page alone after failing to read it. */
 export const PAGE_RETRY_HOURS = 24

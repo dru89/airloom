@@ -3,6 +3,8 @@ import { Parser } from 'htmlparser2'
 import { PAGE_CONCURRENCY, PAGE_CONCURRENCY_PER_HOST, PAGE_MAX_BYTES, PAGE_RETRY_HOURS } from './config.ts'
 import { type Db, now } from './db.ts'
 import { type GuardedFetch, guardedFetch } from './guarded-fetch.ts'
+import { normalizeUrl } from './normalize-url.ts'
+import { ensureLink } from './records.ts'
 
 export interface PageInfo {
   title: string | null
@@ -53,7 +55,7 @@ export function parsePage(html: string): PageInfo {
   }
 }
 
-function tidy(text: string | null | undefined, maxLength: number): string | null {
+export function tidy(text: string | null | undefined, maxLength: number): string | null {
   const tidied = text?.replace(/[\s\p{Cc}]+/gu, ' ').trim()
   if (!tidied) return null
   const characters = Array.from(tidied) // whole characters, so an emoji is never cut in half
@@ -109,6 +111,17 @@ export class PageFetcher {
   async settled(links: { id: number }[], maxMs: number): Promise<void> {
     const until = Date.now() + maxMs
     while (Date.now() < until && links.some(({ id }) => this.#wanted.has(id))) await sleep(25)
+  }
+
+  /** The page's own title, or null if it has none, can't be read or takes too long. */
+  async titleOf(db: Db, url: string, maxMs: number): Promise<string | null> {
+    const normalized = normalizeUrl(url)
+    if (!normalized) return null
+    const link = { id: ensureLink(db, normalized), url }
+    this.request(db, [link])
+    await this.settled([link], maxMs)
+    if (!db.open) return null // a rebuild replaced this index meanwhile
+    return db.prepare<[number], string | null>('SELECT page_title FROM link WHERE id = ?').pluck().get(link.id) ?? null
   }
 
   /** Drops everything asked for so far. Link ids mean nothing once the index is replaced. */

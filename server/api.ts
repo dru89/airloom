@@ -17,7 +17,7 @@ import { type Auth, NotMemberError, SignInCancelledError, UnknownHandleError } f
 import type { AvatarFetcher } from './avatars.ts'
 import { refreshIdentity } from './backfill.ts'
 import {
-  API_LIMIT, APP_RETURN_PATH, APP_RETURN_URL, AVATAR_HOST, AVATAR_WAIT_MS, BOT_LIMIT, HEALTHY_CURSOR_MS, IOS_APP_ID, IS_HOSTED, ORIGIN, PAGE_AVATAR_WAIT_MS, POPULAR_KEEP_MS, POPULAR_WINDOW_DAYS, SESSION_DAYS, SIGN_IN_LIMIT, SIGNED_OUT_LIMIT, SIGNED_OUT_TITLES, TITLE_WAIT_MS, WRITE_LIST,
+  API_LIMIT, APP_RETURN_PATH, APP_RETURN_URL, AVATAR_HOST, AVATAR_WAIT_MS, BOT_LIMIT, HEALTHY_CURSOR_MS, IOS_APP_ID, IS_HOSTED, ORIGIN, PAGE_AVATAR_WAIT_MS, POPULAR_KEEP_MS, POPULAR_WINDOW_DAYS, SAVE_TITLE_WAIT_MS, SESSION_DAYS, SIGN_IN_LIMIT, SIGNED_OUT_LIMIT, SIGNED_OUT_TITLES, TITLE_WAIT_MS, WRITE_LIST,
 } from './config.ts'
 import { loadCursor, SAVES_STREAM } from './cursor.ts'
 import type { Db } from './db.ts'
@@ -25,7 +25,7 @@ import { parseDomain } from './domain.ts'
 import { countLinks, type FeedPage, foldedLinks, follows, friendsFeed, listLinks, readingProgress } from './feed.ts'
 import { normalizeUrl } from './normalize-url.ts'
 import { JWKS_PATH, METADATA_PATH } from './oauth-client.ts'
-import type { PageFetcher } from './pages.ts'
+import { type PageFetcher, tidy } from './pages.ts'
 import { popularLinks, type RankedLink } from './popular.ts'
 import { RateLimit, visitorAt } from './rate-limit.ts'
 import { openRepo, WriteNotAllowedError } from './repo.ts'
@@ -413,9 +413,14 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
 
   app.post('/api/saves', async (c) => {
     const did = requireDid(c)
-    const input = await readJson<NewSaveRequest>(c, { url: 'string', title: 'string', description: 'string', note: 'string', tags: 'strings' }, ['url'])
+    const { browserTitle, ...input } = await readJson<NewSaveRequest>(
+      c, { url: 'string', title: 'string', browserTitle: 'string', description: 'string', note: 'string', tags: 'strings' }, ['url'],
+    )
     index()
-    const rkey = await createSave(await openRepo(auth, did, allowlist), getDb, input)
+    const repo = await openRepo(auth, did, allowlist)
+    const spare = tidy(browserTitle, 300)
+    if (spare && !input.title?.trim() && !(await pages.titleOf(index(), input.url.trim(), SAVE_TITLE_WAIT_MS))) input.title = spare
+    const rkey = await createSave(repo, getDb, input)
     usage.count('save')
     return c.json({ rkey }, 201)
   })
