@@ -19,7 +19,7 @@ export function PrivacyPage() {
       <h2>If you sign in</h2>
       <p>You enter your password on your account’s own server. Strandline never receives it. Strandline stores:</p>
       <ul>
-        <li>Access tokens that let it add, change, and delete your saves and their notes. They don’t allow any other change to your account. Strandline deletes them when you sign out of every browser, or 90 days after your last sign-in.</li>
+        <li>Access tokens that let it add, change, and delete your saves and their notes. They don’t allow any other change to your account. Strandline deletes them when you sign out everywhere, or 90 days after your last sign-in.</li>
         <li>The list of accounts you follow on Bluesky, and the links those accounts posted in the last 30 days. Your Friends page uses both. Strandline deletes them when no signed-in person needs them.</li>
         <li>Your account’s ID, the time you first signed in, and the time you joined. Strandline keeps these after you sign out. Write to {contact} to have them deleted.</li>
       </ul>

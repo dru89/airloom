@@ -8,7 +8,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { secureHeaders } from 'hono/secure-headers'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type {
-  AccountResponse, DomainResponse, EditSaveRequest, ErrorResponse, FeedResponse, HealthResponse, Me, NewSaveRequest, PopularResponse, SavesResponse,
+  AccountResponse, AppSessionRequest, AppSessionResponse, AppSignInRequest, DomainResponse, EditSaveRequest, ErrorResponse, FeedResponse, HealthResponse, Me, NewSaveRequest, PopularResponse, SavesResponse,
   SignInRequest, SignInResponse, SuggestionsResponse, TagsResponse,
 } from '../shared/api.ts'
 import { POPULAR_IN_PAGE } from '../shared/api.ts'
@@ -17,7 +17,7 @@ import { type Auth, NotMemberError, SignInCancelledError, UnknownHandleError } f
 import type { AvatarFetcher } from './avatars.ts'
 import { refreshIdentity } from './backfill.ts'
 import {
-  API_LIMIT, AVATAR_HOST, AVATAR_WAIT_MS, BOT_LIMIT, HEALTHY_CURSOR_MS, IS_HOSTED, ORIGIN, PAGE_AVATAR_WAIT_MS, POPULAR_KEEP_MS, POPULAR_WINDOW_DAYS, SESSION_DAYS, SIGN_IN_LIMIT, SIGNED_OUT_LIMIT, SIGNED_OUT_TITLES, TITLE_WAIT_MS, WRITE_LIST,
+  API_LIMIT, APP_RETURN_PATH, APP_RETURN_URL, AVATAR_HOST, AVATAR_WAIT_MS, BOT_LIMIT, HEALTHY_CURSOR_MS, IOS_APP_ID, IS_HOSTED, ORIGIN, PAGE_AVATAR_WAIT_MS, POPULAR_KEEP_MS, POPULAR_WINDOW_DAYS, SESSION_DAYS, SIGN_IN_LIMIT, SIGNED_OUT_LIMIT, SIGNED_OUT_TITLES, TITLE_WAIT_MS, WRITE_LIST,
 } from './config.ts'
 import { loadCursor, SAVES_STREAM } from './cursor.ts'
 import type { Db } from './db.ts'
@@ -132,8 +132,11 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
     return limit(c, next)
   })
   app.use('/api/*', async (c, next) => {
-    // Other sites can make a browser send requests here, but can't hide where they came from.
-    if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header('origin') !== ORIGIN) {
+    // Other sites can make a browser send requests here, but can't hide where they came from. The iOS
+    // app gives no origin. It needs none, since its requests go by a token and never by a cookie.
+    const origin = c.req.header('origin')
+    const isFromApp = origin === undefined && (bearerToken(c) !== undefined || c.req.path.startsWith('/api/app/'))
+    if (!['GET', 'HEAD'].includes(c.req.method) && origin !== ORIGIN && !isFromApp) {
       throw new ApiError(403, 'wrong_origin', `Open Strandline at ${ORIGIN}`)
     }
     await next()
@@ -150,7 +153,7 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
     if (!db) throw new ApiError(503, 'index_not_ready', 'Strandline is reading saves from the network. This takes a few minutes.')
     return db
   }
-  const currentDid = (c: Context) => auth.didFor(getCookie(c, SESSION_COOKIE))
+  const currentDid = (c: Context) => auth.didFor(tokenOf(c))
   function requireDid(c: Context): string {
     const did = currentDid(c)
     if (!did) throw new ApiError(401, 'signed_out', 'Sign in first')
@@ -246,42 +249,72 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
 
   app.get('/api/suggestions', async (c) => c.json<SuggestionsResponse>({ accounts: await suggestAccounts(c.req.query('q') ?? '') }))
 
-  app.post('/api/login', limitedTo(SIGN_IN_LIMIT), async (c) => {
+  const signInLimit = limitedTo(SIGN_IN_LIMIT)
+  const notStarted = (err: unknown): never => {
+    if (err instanceof UnknownHandleError) throw new ApiError(400, 'unknown_handle', err.message)
+    console.warn(`Could not start a sign-in: ${describe(err)}`)
+    throw new ApiError(502, 'upstream_failed', 'Strandline couldn’t reach that account’s server. Try again in a moment.')
+  }
+
+  app.post('/api/login', signInLimit, async (c) => {
     const { account, returnTo } = await readJson<SignInRequest>(c, { account: 'string', returnTo: 'string' }, ['account'])
-    const { url, ticket } = await auth.startSignIn(account).catch((err: unknown) => {
-      if (err instanceof UnknownHandleError) throw new ApiError(400, 'unknown_handle', err.message)
-      console.warn(`Could not start a sign-in: ${describe(err)}`)
-      throw new ApiError(502, 'upstream_failed', 'Strandline couldn’t reach that account’s server. Try again in a moment.')
-    })
+    const { url, ticket } = await auth.startSignIn(account).catch(notStarted)
     setCookie(c, SIGN_IN_COOKIE, ticket, { ...COOKIE, maxAge: 3_600 })
     setCookie(c, RETURN_COOKIE, readPath(returnTo), { ...COOKIE, maxAge: 3_600 })
     return c.json<SignInResponse>({ url })
   })
 
+  // These two never read or set a cookie. What ties them together is the app's secret.
+  app.post('/api/app/login', signInLimit, async (c) => {
+    const { account, challenge } = await readJson<AppSignInRequest>(c, { account: 'string', challenge: 'string' }, ['account', 'challenge'])
+    if (!/^[\w-]{43}$/.test(challenge)) throw new ApiError(400, 'invalid_request', 'challenge must be a SHA-256 hash as base64url')
+    return c.json<SignInResponse>({ url: await auth.startAppSignIn(account, challenge).catch(notStarted) })
+  })
+
+  app.post('/api/app/session', async (c) => {
+    const { code, secret } = await readJson<AppSessionRequest>(c, { code: 'string', secret: 'string' }, ['code', 'secret'])
+    const token = auth.collectAppSignIn(code, secret)
+    if (!token) throw new ApiError(400, 'sign_in_expired', 'That sign-in has run out. Sign in again.')
+    usage.count('sign_in')
+    onViewersChanged()
+    c.header('cache-control', 'no-store')
+    return c.json<AppSessionResponse>({ token })
+  })
+
+  /** Why a sign-in failed, in the words a page or the app reads from its address. */
+  function whyNot(err: unknown): Record<string, string> {
+    if (err instanceof SignInCancelledError) return { 'sign-in': 'cancelled' }
+    if (err instanceof NotMemberError) return { 'sign-in': 'waiting', ...(err.until && { until: err.until }) }
+    console.warn(`Sign-in failed: ${describe(err)}`)
+    return { 'sign-in': 'failed' }
+  }
+
   // A page load, not an API call, so problems are shown by the page it lands on.
   app.get('/api/oauth/callback', async (c) => {
+    const params = new URL(c.req.url).searchParams
+    if (auth.isFromApp(params)) {
+      const result = await auth.finishAppSignIn(params).then((code) => ({ code }), whyNot)
+      return c.redirect(`${APP_RETURN_URL}?${new URLSearchParams(result)}`)
+    }
     const ticket = getCookie(c, SIGN_IN_COOKIE)
     deleteCookie(c, SIGN_IN_COOKIE, COOKIE)
     const page = readPath(getCookie(c, RETURN_COOKIE))
     deleteCookie(c, RETURN_COOKIE, COOKIE)
     try {
-      const { token } = await auth.finishSignIn(new URL(c.req.url).searchParams, ticket)
+      const token = await auth.finishSignIn(params, ticket)
       usage.count('sign_in')
       onViewersChanged()
       setCookie(c, SESSION_COOKIE, token, { ...COOKIE, maxAge: SESSION_DAYS * 86_400 })
       return c.redirect(page)
     } catch (err) {
       if (err instanceof SignInCancelledError) return c.redirect(page)
-      const pageSaying = (result: Record<string, string>) => `${page}${page.includes('?') ? '&' : '?'}${new URLSearchParams(result)}`
-      if (err instanceof NotMemberError) return c.redirect(pageSaying({ 'sign-in': 'waiting', ...(err.until && { until: err.until }) }))
-      console.warn(`Sign-in failed: ${describe(err)}`)
-      return c.redirect(pageSaying({ 'sign-in': 'failed' }))
+      return c.redirect(`${page}${page.includes('?') ? '&' : '?'}${new URLSearchParams(whyNot(err))}`)
     }
   })
 
   app.post('/api/logout', async (c) => {
-    const token = getCookie(c, SESSION_COOKIE)
-    deleteCookie(c, SESSION_COOKIE, COOKIE)
+    const token = tokenOf(c)
+    if (bearerToken(c) === undefined) deleteCookie(c, SESSION_COOKIE, COOKIE)
     if (token) await auth.signOut(token)
     onViewersChanged()
     return c.body(null, 204)
@@ -407,6 +440,15 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
   if (IS_HOSTED) {
     app.get(METADATA_PATH, (c) => c.json(auth.published.metadata))
     app.get(JWKS_PATH, (c) => c.json(auth.published.jwks))
+    // The app catches this address before it loads. It is only seen if the link was opened elsewhere.
+    app.get(APP_RETURN_PATH, (c) => {
+      c.header('cache-control', 'no-store')
+      return c.text('Go back to the Strandline app to finish signing in.')
+    })
+  }
+  if (IOS_APP_ID) {
+    // Apple reads this to check that the app may catch sign-ins here.
+    app.get('/.well-known/apple-app-site-association', (c) => c.json({ webcredentials: { apps: [IOS_APP_ID] } }))
   }
 
   app.all('/api/*', () => {
@@ -431,13 +473,23 @@ export function createApp({ getDb, pages, auth, usage, avatars, addressOf, onVie
 
   app.onError((err, c) => {
     const { status, code, message } = toApiError(err, () => {
-      const token = getCookie(c, SESSION_COOKIE)
+      const token = tokenOf(c)
       return token !== undefined && auth.didFor(token) === null
     })
     if (!(err instanceof ApiError) && status >= 500) console.error(`${c.req.method} ${c.req.path} failed:`, err)
     return c.json<ErrorResponse>({ error: code, message }, status)
   })
   return app
+}
+
+/** The token the iOS app sends, or undefined for a browser. */
+function bearerToken(c: Context): string | undefined {
+  return /^Bearer (.+)$/i.exec(c.req.header('authorization') ?? '')?.[1]
+}
+
+/** What says who is asking. A request that brings a token goes by that alone, whatever cookies come with it. */
+function tokenOf(c: Context): string | undefined {
+  return bearerToken(c) ?? getCookie(c, SESSION_COOKIE)
 }
 
 /** Adds data to a page, for its script to read. Other people wrote some of it, so nothing in it may end the element. */

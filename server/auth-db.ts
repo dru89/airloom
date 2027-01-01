@@ -65,7 +65,17 @@ CREATE TABLE daily_total (
 ) STRICT;
 `
 
-export const AUTH_LAYOUT: Layout = { first: 1, steps: [VERSION_1, VERSION_2, VERSION_3, VERSION_4] }
+// Sign-ins the iOS app has still to collect. Once it does, its token is a row in browser_session like any other.
+const VERSION_5 = `
+CREATE TABLE app_sign_in (
+  code_hash TEXT PRIMARY KEY,             -- the app is sent the code itself
+  did TEXT NOT NULL,
+  challenge TEXT NOT NULL,                -- the hash of a secret that only the app has
+  expires_at TEXT NOT NULL
+) STRICT;
+`
+
+export const AUTH_LAYOUT: Layout = { first: 1, steps: [VERSION_1, VERSION_2, VERSION_3, VERSION_4, VERSION_5] }
 
 export function openAuthDb(path: string, layout = AUTH_LAYOUT): Database.Database {
   const db = new Database(path)

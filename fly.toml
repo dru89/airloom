@@ -11,6 +11,7 @@ CLIENT_IP_HEADER = "Fly-Client-IP"
 INDEX_DB = "/data/index.db"
 AUTH_DB = "/data/auth.db"
 METRICS_PORT = "9091"
+IOS_APP_ID = "929BH96GTT.link.strandline.app" # public: Apple and every copy of the app have it
 ANYONE_CAN_SAVE = "true" # anyone who has joined, that is. Remove it to stop all but WRITE_ALLOWLIST
 
 [mounts]
