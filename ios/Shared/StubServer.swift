@@ -5,7 +5,9 @@
   /// Answers API requests in place of strandline.link. Debug builds only.
   ///
   /// The tests use it. To see a state that needs an account, run the app with `STRANDLINE_STUB` set to
-  /// one of the cases of `Scenario`.
+  /// one of the cases of `Scenario`. The share extension can't be given that, and a debug build of it
+  /// always gets its answers here, so that it can never make a real save. Share a page whose address
+  /// ends in `?stub=` and a scenario. Without one it is signed in.
   nonisolated final class StubServer: URLProtocol {
     typealias Answer = @Sendable (_ request: URLRequest, _ body: Data) async throws -> (status: Int, body: String)
 
@@ -89,12 +91,28 @@
       case ended
       /// Signed in, with no connection.
       case offline
+      /// Signed in, with answers that take eight seconds.
+      case slow
+      /// Signed in, with an account whose first answer about its saves never comes.
+      case flaky
     }
 
     @MainActor
     static func sessionFromEnvironment() -> Session? {
       guard let scenario = ProcessInfo.processInfo.environment["STRANDLINE_STUB"].flatMap(Scenario.init) else { return nil }
-      let isSignedIn = [.signedIn, .empty, .readOnly, .ended, .offline].contains(scenario)
+      return session(in: scenario)
+    }
+
+    /// For the share extension.
+    @MainActor
+    static func session(toSave link: SharedLink) -> Session {
+      let asked = URLComponents(string: link.url)?.queryItems?.first { $0.name == "stub" }?.value
+      return session(in: asked.flatMap(Scenario.init) ?? .signedIn)
+    }
+
+    @MainActor
+    private static func session(in scenario: Scenario) -> Session {
+      let isSignedIn = ![.signedOut, .waiting].contains(scenario)
       let saves = StubSaves(isEmpty: scenario == .empty)
       return Session(
         api: API(configuration: configuration { try await respond(to: $0, $1, in: scenario, saves) }), store: StubTokenStore(isSignedIn ? "stub" : nil),
@@ -105,6 +123,8 @@
 
     private static func respond(to request: URLRequest, _ body: Data, in scenario: Scenario, _ saves: StubSaves) async throws -> (status: Int, body: String) {
       if scenario == .offline { throw URLError(.notConnectedToInternet) }
+      if scenario == .slow { try await Task.sleep(for: .seconds(8)) }
+      if scenario == .flaky, request.url!.path() == "/api/saves", saves.isFirstRequest() { throw URLError(.timedOut) }
       let hasAccount = scenario != .ended && request.value(forHTTPHeaderField: "Authorization") != nil
       switch request.url!.path() {
       case "/api/popular":

@@ -8,9 +8,9 @@ struct StrandlineApp: App {
 
   init() {
     #if DEBUG
-      let session = StubServer.sessionFromEnvironment() ?? Session()
+      let session = StubServer.sessionFromEnvironment() ?? Session(openBrowser: SignInBrowser().open)
     #else
-      let session = Session()
+      let session = Session(openBrowser: SignInBrowser().open)
     #endif
     self.session = session
     saves = SavesList(session: session)
@@ -23,8 +23,12 @@ struct StrandlineApp: App {
         .environment(saves)
     }
     .onChange(of: scenePhase, initial: true) { _, phase in
-      // A sign-in can end while the app is away.
-      if phase == .active { Task { await session.refresh() } }
+      guard phase == .active else { return }
+      // While the app was away, the share extension may have saved something, or found that the sign-in
+      // has ended.
+      session.reread()
+      saves.comeBack()
+      Task { await session.refresh() }
     }
   }
 }

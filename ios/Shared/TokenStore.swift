@@ -3,14 +3,15 @@ import Security
 
 /// Where the session's token is kept between launches.
 protocol TokenStore {
-  func read() -> String?
+  /// Nil if there is none. Throws if that can't be told, such as before the first unlock.
+  func read() throws -> String?
   /// Returns false if the token could not be kept.
   func save(_ token: String) -> Bool
   func delete()
 }
 
-/// Keeps the token in the keychain. Items go to the first group in the app's entitlements unless told
-/// otherwise, which is the one shared with the share extension.
+/// Keeps the token in the keychain. Items go to the first group in the entitlements of the app or the extension unless told
+/// otherwise, and that is the one they share. Naming it here would need the Apple team ID.
 struct KeychainTokenStore: TokenStore {
   var service = "link.strandline.session"
 
@@ -23,11 +24,14 @@ struct KeychainTokenStore: TokenStore {
     ]
   }
 
-  func read() -> String? {
+  func read() throws -> String? {
     var found: CFTypeRef?
     let query = item.merging([kSecReturnData: true]) { $1 }
-    guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess, let data = found as? Data else { return nil }
-    return String(data: data, encoding: .utf8)
+    let status = SecItemCopyMatching(query as CFDictionary, &found)
+    guard status == errSecSuccess || status == errSecItemNotFound else {
+      throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+    }
+    return (found as? Data).flatMap { String(data: $0, encoding: .utf8) }
   }
 
   func save(_ token: String) -> Bool {

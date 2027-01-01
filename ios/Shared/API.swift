@@ -30,6 +30,9 @@ struct API {
   ) async throws -> Data {
     var request = URLRequest(url: Self.url(path, query))
     request.httpMethod = method
+    // The server gives an account's own server 30 seconds to take a change. Giving up before it does
+    // would leave us unsure whether the change was made.
+    if method != "GET" { request.timeoutInterval = 60 }
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
     if let body {
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")

@@ -133,6 +133,59 @@ struct SessionTests {
     #expect(!session.isSignedIn && store.token == nil)
   }
 
+  // MARK: Sharing the token
+
+  @Test func anEndedSignInLeavesANewerToken() async {
+    let (session, store) = session(token: "old") { _, _ in (401, #"{"error":"signed_out","message":"Sign in again."}"#) }
+    store.token = "newer"  // signed in again in the app, with the extension open
+    await #expect(throws: APIError.self) { try await session.send("GET", "/api/saves") }
+    #expect(session.hasEnded && store.token == "newer")
+    session.reread()
+    #expect(session.isSignedIn && !session.hasEnded)
+  }
+
+  @Test func noticesATokenThatIsGone() async {
+    let (session, store) = session(token: "old") { [me] _, _ in (200, me) }
+    await session.refresh()
+    var changes: [Session.Change] = []
+    session.onChange { changes.append($0) }
+    session.reread()
+    #expect(changes.isEmpty && session.account != nil)
+    store.token = nil
+    session.reread()
+    #expect(changes == [.ended] && session.hasEnded && !session.isSignedIn && session.account == nil)
+  }
+
+  @Test func noticesAnotherToken() async {
+    let seen = Seen()
+    let (session, store) = session(token: "old") { [me] request, body in
+      seen.add(request, body)
+      return (200, me)
+    }
+    await session.refresh()
+    var changes: [Session.Change] = []
+    session.onChange { changes.append($0) }
+    store.token = "new"
+    session.reread()
+    #expect(changes == [.signedIn] && session.account == nil)
+    await session.refresh()
+    #expect(seen.requests.last?.value(forHTTPHeaderField: "Authorization") == "Bearer new")
+  }
+
+  @Test func anUnreadableKeychainEndsNothing() async {
+    struct Locked: TokenStore {
+      let isLocked = Flag()
+      func read() throws -> String? { if isLocked.isOn { throw CocoaError(.fileReadNoPermission) } else { "token" } }
+      func save(_ token: String) -> Bool { false }
+      func delete() {}
+    }
+    let store = Locked()
+    let session = Session(store: store)
+    store.isLocked.isOn = true
+    session.reread()
+    #expect(session.isSignedIn && !session.hasEnded)
+  }
+
   // MARK: Requests
 
   @Test func queriesKeepTheirCharacters() async throws {
@@ -145,6 +198,8 @@ struct SessionTests {
     #expect(seen.requests.first?.url?.absoluteString == "https://strandline.link/api/suggestions?q=a%2Bb%20%26c")
   }
 }
+
+private final class Flag { var isOn = false }
 
 /// The requests a stub was sent.
 nonisolated private final class Seen: @unchecked Sendable {

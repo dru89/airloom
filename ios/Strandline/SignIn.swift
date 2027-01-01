@@ -85,3 +85,45 @@ enum SignInProblem: LocalizedError, Equatable {
     return date.formatted(format)
   }
 }
+
+extension Session {
+  /// Throws `CancellationError` if the person changed their mind, and otherwise an error to show them.
+  func signIn(as name: String) async throws {
+    let secret = SignInSecret()
+    let started: SignInResponse = try API.decode(
+      await api.send("POST", "/api/app/login", body: AppSignInRequest(account: name, challenge: secret.challenge)))
+    try Task.checkCancellation()
+
+    switch SignInResult(returnedTo: try await openBrowser(started.url)) {
+    case .cancelled: throw CancellationError()
+    case .failed: throw SignInProblem.failed
+    case .waiting(let until): throw SignInProblem.waiting(until: until)
+    case .code(let code):
+      let collected: AppSessionResponse = try API.decode(
+        await api.send("POST", "/api/app/session", body: AppSessionRequest(code: code, secret: secret.text)))
+      guard start(with: collected.token) else {
+        _ = try? await api.send("POST", "/api/logout", token: collected.token)
+        throw SignInProblem.notKept
+      }
+      await refresh()
+    }
+  }
+
+  private struct AppSignInRequest: Encodable {
+    let account: String
+    let challenge: String
+  }
+
+  private struct SignInResponse: Decodable {
+    let url: URL
+  }
+
+  private struct AppSessionRequest: Encodable {
+    let code: String
+    let secret: String
+  }
+
+  private struct AppSessionResponse: Decodable {
+    let token: String
+  }
+}

@@ -94,11 +94,15 @@ The live site also has a dashboard in Fly's Grafana. To add it, open https://fly
 
 ## The iOS app
 
-`ios/` has an app for iOS 26 or later. It shows popular links and, once you sign in, your saves, which you can search, narrow by tag or domain, edit and remove. Open `ios/Strandline.xcodeproj` in Xcode 27 or later, or run its tests:
+`ios/` has an app for iOS 26 or later. It shows popular links and, once you sign in, your saves, which you can search, narrow by tag or domain, edit and remove. It also adds Strandline to the share sheet, to save a link from Safari or another app. Open `ios/Strandline.xcodeproj` in Xcode 27 or later, or run its tests:
 
     xcodebuild test -project ios/Strandline.xcodeproj -scheme Strandline -destination 'platform=iOS Simulator,name=iPhone 17'
 
-Every build uses the live site, so a save edited or removed in the app is really changed in your account, where anyone can see it. Use the test account. To see a debug build with made-up data instead, set `STRANDLINE_STUB` to one of the scenarios in `ios/Strandline/StubServer.swift`. CI doesn't build the app, so run its tests before merging a change to it.
+The app uses the live site, so a save edited or removed in it is really changed in your account, where anyone can see it. Use the test account. To see a debug build with made-up data instead, set `STRANDLINE_STUB` to one of the scenarios in `ios/Shared/StubServer.swift`.
+
+The share extension uses the live site only in release builds. In a debug build it always has made-up data, and saves nothing. To see a scenario, put it in the address before sharing the page, as in `https://example.com/?stub=signed-out`. `https://example.com/tides` is saved already, and a note that says "fail" or "lost" makes saving go wrong.
+
+`ios/Strandline` is the app, `ios/Share` is the extension, and both compile `ios/Shared`. The version and build number are set once, on the project, since the two must match. CI doesn't build the app, so run its tests before merging a change to it.
 
 ## Deploying
 

@@ -24,8 +24,8 @@ struct SaveEditTests {
   @Test func leavesOutWhatStaysTheSame() throws {
     let edit = edit(save(tags: ["x", "y"], title: "Title ", description: "About", note: "Note"))
     edit.title = "Title"  // only a space went
-    edit.toggle("x")
-    edit.toggle("x")  // off and on again, so now it is last
+    edit.tags.toggle("x")
+    edit.tags.toggle("x")  // off and on again, so now it is last
     #expect(!edit.isChanged && !edit.wouldLose)
     edit.description = "  "
     #expect(edit.request == EditSaveRequest(description: ""))
@@ -34,7 +34,7 @@ struct SaveEditTests {
 
   @Test func aTagLeftInTheBoxIsNotSentButWouldBeLost() {
     let edit = edit(save())
-    edit.newTag = "half"
+    edit.tags.typed = "half"
     #expect(!edit.isChanged && edit.wouldLose)
   }
 
@@ -48,36 +48,36 @@ struct SaveEditTests {
 
   @Test func usesATagAsItIsAlreadySpelled() {
     let edit = edit(save(tags: ["Reading"]), tags: ["Design", "maps"])
-    edit.newTag = "design, READING, New, new,, "
-    edit.addTyped()
-    #expect(edit.tags == ["Reading", "Design", "New"])
-    #expect(edit.newTag.isEmpty)
+    edit.tags.typed = "design, READING, New, new,, "
+    edit.tags.addTyped()
+    #expect(edit.tags.chosen == ["Reading", "Design", "New"])
+    #expect(edit.tags.typed.isEmpty)
   }
 
   @Test func prefersTheSpellingThatWasTyped() {
     let edit = edit(save(), tags: ["Design", "design"])
-    edit.newTag = "design"
-    edit.addTyped()
-    #expect(edit.tags == ["design"])
+    edit.tags.typed = "design"
+    edit.tags.addTyped()
+    #expect(edit.tags.chosen == ["design"])
   }
 
   @Test func typingFindsTags() {
     let edit = edit(save(tags: ["beach"]), tags: ["beach", "Birds", "songbirds", "maps"])
-    #expect(edit.shownTags == ["beach", "Birds", "songbirds", "maps"])
-    edit.newTag = "bird"
-    #expect(edit.shownTags == ["Birds", "songbirds", "beach"])
-    #expect(edit.addable == "bird")
-    edit.newTag = "birds "
-    #expect(edit.addable == nil)
-    edit.toggle("Birds")
-    #expect(edit.tags == ["beach", "Birds"] && edit.newTag.isEmpty)
+    #expect(edit.tags.shown == ["beach", "Birds", "songbirds", "maps"])
+    edit.tags.typed = "bird"
+    #expect(edit.tags.shown == ["Birds", "songbirds", "beach"])
+    #expect(edit.tags.addable == "bird")
+    edit.tags.typed = "birds "
+    #expect(edit.tags.addable == nil)
+    edit.tags.toggle("Birds")
+    #expect(edit.tags.chosen == ["beach", "Birds"] && edit.tags.typed.isEmpty)
   }
 
   @Test func showsEightTagsAndCountsTheRest() {
     let edit = edit(save(tags: ["mine"]), tags: (1...20).map { "tag\($0)" } + ["mine"])
-    #expect(edit.shownTags.count == 8 && edit.hiddenTags == 13)
-    edit.newTag = "tag"
-    #expect(edit.shownTags.count == 7 && edit.hiddenTags == 14)
+    #expect(edit.tags.shown.count == 8 && edit.tags.hiddenCount == 13)
+    edit.tags.typed = "tag"
+    #expect(edit.tags.shown.count == 7 && edit.tags.hiddenCount == 14)
   }
 
   // MARK: Links and dates

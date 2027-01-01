@@ -23,28 +23,17 @@ struct OwnSave: Decodable, Equatable, Identifiable {
   let pageTitle: String?
 
   var id: ID { ID(source: source, rkey: rkey) }
-  var title: String { saverTitle ?? pageTitle ?? addressWithoutScheme }
+  var title: String { saverTitle ?? pageTitle ?? url.withoutScheme }
 
-  var uniqueTags: [String] {
-    var seen = Set<String>()
-    return tags.filter { seen.insert($0).inserted }
-  }
+  var uniqueTags: [String] { tags.unique }
 
   /// Strandline only reads Semble's saves, since they also belong to Semble collections.
   var isFromStrandlinesSource: Bool { source == "community" }
   var isOnSemble: Bool { source == "semble" }
 
   /// The address that was saved, if it is a web page. Nothing else is safe to open.
-  var page: URL? {
-    guard let url = URL(string: url), ["http", "https"].contains(url.scheme?.lowercased()), url.host() != nil else { return nil }
-    return url
-  }
-
-  /// As normalized URLs have it, which is how the server tells domains apart.
-  var domain: String? {
-    guard let host = page?.host()?.lowercased() else { return nil }
-    return host.replacing(/^www\.(?=.*\.)/, with: "")
-  }
+  var page: URL? { URL(string: url).flatMap { $0.isWebPage ? $0 : nil } }
+  var domain: String? { page?.domain }
 
   var pageOnSemble: URL {
     URL(string: "https://semble.so/url")!.asking(["id": url])
@@ -54,8 +43,32 @@ struct OwnSave: Decodable, Equatable, Identifiable {
     (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(savedAt)) ?? (try? Date.ISO8601FormatStyle().parse(savedAt))
   }
 
-  private var addressWithoutScheme: String {
-    url.replacing(/^https?:\/\/(www\.)?/, with: "").replacing(/\/$/, with: "")
+  /// What to send after an edit: only what changed, so that a field another app has since written
+  /// isn't put back. A title or description that isn't given stays as it is.
+  func changes(title: String? = nil, description: String? = nil, note: String, tags: [String]) -> EditSaveRequest {
+    func changed(_ text: String?, from old: String?) -> String? {
+      guard let text = text?.trimmed, text != (old ?? "").trimmed else { return nil }
+      return text
+    }
+    return EditSaveRequest(
+      title: changed(title, from: saverTitle),
+      description: changed(description, from: saverDescription),
+      note: changed(note, from: saverNote),
+      tags: Set(tags) == Set(self.tags) ? nil : tags)
+  }
+}
+
+extension URL {
+  var isWebPage: Bool { ["http", "https"].contains(scheme?.lowercased()) && host()?.isEmpty == false }
+
+  /// As normalized URLs have it, which is how the server tells domains apart.
+  var domain: String? { host()?.lowercased().replacing(/^www\.(?=.*\.)/, with: "") }
+}
+
+extension String {
+  /// What to call a link that has no title.
+  var withoutScheme: String {
+    replacing(/^https?:\/\/(www\.)?/, with: "").replacing(/\/$/, with: "")
   }
 }
 
@@ -78,6 +91,14 @@ struct TagCount: Decodable, Equatable, Identifiable {
 
 struct TagsResponse: Decodable {
   let tags: [TagCount]
+}
+
+/// The page's title isn't among these. The server finds that itself, and a saver's title is one
+/// someone wrote.
+struct NewSaveRequest: Encodable {
+  let url: String
+  var tags: [String]?
+  var note: String?
 }
 
 /// Fields that are nil are left out, and stay as they are. An empty string removes one. `tags`

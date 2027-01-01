@@ -3,6 +3,9 @@ import Observation
 
 /// Who is signed in. Requests go through here, so that they carry the token, and so that an answer
 /// saying the sign-in has ended is noticed wherever it arrives.
+///
+/// The app and its share extension each have one, and share the stored token. Only the app signs in
+/// and out. Either can be told that the sign-in has ended.
 @Observable
 final class Session {
   typealias OpenBrowser = (URL) async throws -> URL
@@ -19,21 +22,38 @@ final class Session {
   /// True when the server ended the sign-in, rather than the person.
   private(set) var hasEnded = false
 
+  /// Goes up each time someone signs in or out, for a view to start again from.
+  private(set) var visit = 0
+
   var isSignedIn: Bool { token != nil }
 
   private var token: String?
-  private let api: API
+  let api: API
+  let openBrowser: OpenBrowser
   private let store: any TokenStore
-  private let openBrowser: OpenBrowser
   @ObservationIgnored private var watchers: [(Change) -> Void] = []
 
+  /// Without a browser to open, nobody can sign in here.
   init(
-    api: API = API(), store: any TokenStore = KeychainTokenStore(), openBrowser: @escaping OpenBrowser = SignInBrowser().open
+    api: API = API(), store: any TokenStore = KeychainTokenStore(), openBrowser: @escaping OpenBrowser = { _ in throw CancellationError() }
   ) {
     self.api = api
     self.store = store
     self.openBrowser = openBrowser
-    token = store.read()
+    token = (try? store.read()) ?? nil
+  }
+
+  /// Notices a token that was forgotten or replaced while this was in the background. Call it on
+  /// coming back to the front.
+  func reread() {
+    let stored: String?
+    do { stored = try store.read() } catch { return }  // that says nothing about the token
+    guard stored != token else { return }
+    token = stored
+    account = nil
+    // Only the server ending a sign-in makes the extension forget it.
+    hasEnded = stored == nil
+    tell(stored == nil ? .ended : .signedIn)
   }
 
   /// Runs `act` as soon as someone signs in or out, so that nothing of one account's is left for the
@@ -68,35 +88,20 @@ final class Session {
     }
   }
 
-  /// Throws `CancellationError` if the person changed their mind, and otherwise an error to show them.
-  func signIn(as name: String) async throws {
-    let secret = SignInSecret()
-    let started: SignInResponse = try API.decode(
-      await api.send("POST", "/api/app/login", body: AppSignInRequest(account: name, challenge: secret.challenge)))
-    try Task.checkCancellation()
-
-    switch SignInResult(returnedTo: try await openBrowser(started.url)) {
-    case .cancelled: throw CancellationError()
-    case .failed: throw SignInProblem.failed
-    case .waiting(let until): throw SignInProblem.waiting(until: until)
-    case .code(let code):
-      let collected: AppSessionResponse = try API.decode(
-        await api.send("POST", "/api/app/session", body: AppSessionRequest(code: code, secret: secret.text)))
-      guard store.save(collected.token) else {
-        _ = try? await api.send("POST", "/api/logout", token: collected.token)
-        throw SignInProblem.notKept
-      }
-      account = nil
-      hasEnded = false
-      token = collected.token
-      tell(.signedIn)
-      await refresh()
-    }
+  /// Keeps the token of someone who has just signed in. Returns false if it couldn't be stored.
+  func start(with new: String) -> Bool {
+    guard store.save(new) else { return false }
+    token = new
+    account = nil
+    hasEnded = false
+    tell(.signedIn)
+    return true
   }
 
   /// Forgets the token first, so that it is gone even if the server can't be told.
   func signOut() async {
     guard let old = token else { return }
+    store.delete()
     forget()
     tell(.signedOut)
     _ = try? await api.send("POST", "/api/logout", token: old)
@@ -105,37 +110,21 @@ final class Session {
   /// An answer can arrive after someone has signed out, or in again. Then it is about an older token.
   private func endSession(of sent: String?) {
     guard let sent, sent == token else { return }
+    // Someone may have signed in again in the app while the extension was open.
+    if (try? store.read()) == sent { store.delete() }
     forget()
     hasEnded = true
     tell(.ended)
   }
 
   private func tell(_ change: Change) {
+    visit += 1
     for act in watchers { act(change) }
   }
 
   private func forget() {
-    store.delete()
     token = nil
     account = nil
     hasEnded = false
-  }
-
-  private struct AppSignInRequest: Encodable {
-    let account: String
-    let challenge: String
-  }
-
-  private struct SignInResponse: Decodable {
-    let url: URL
-  }
-
-  private struct AppSessionRequest: Encodable {
-    let code: String
-    let secret: String
-  }
-
-  private struct AppSessionResponse: Decodable {
-    let token: String
   }
 }

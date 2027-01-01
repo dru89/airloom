@@ -216,6 +216,16 @@ The viewer's tags are beside the list, or above it on a phone, with a block for 
 
 Edit opens the same editor as [Popular](#popular), for that save and not the latest of its link. Here it can also change the title, and the description if there is one.
 
+### Saving from the iOS share sheet
+
+The share sheet has room for a note and tags before saving, so it asks for them in the same form. Nothing is sent until Save is pressed, and the form says that anyone can see a save. It never sends the page's title, as that isn't the saver's title and the server finds it itself.
+
+- **A link that is already saved** opens its latest community save for editing, as the button on Popular does, and there is no way to make a second save. Someone who wants one can use the box on Your saves. A link saved only on Semble can also be saved here.
+- The check for that starts when the sheet opens, and Save waits for it. Typing doesn't: a save's tags join those already chosen, and its note is shown beside one already begun, which replaces it. If the check fails the form says so and offers to try again, because guessing could make a second save.
+- **Nothing is retried without a press.** When an answer is lost, or the server says that it or the account's server failed, the save may have been made. The next press of Save looks for it first, and sends nothing if it is there.
+- The extension doesn't sign anyone in. It uses the app's token from a shared keychain group, and sends people to the app if there is none. If the server says the sign-in has ended it forgets that token, unless the app has stored a newer one. The app looks at the token again whenever it comes to the front.
+- It is offered only when an app shares one web link. iOS can't tell us that a text has a link somewhere in it, so offering it for text would mean offering it for every text.
+
 ## Friends feed
 
 Saves and shares by accounts the viewer follows, newest first, grouped by link. Each entry names an account once and says whether it saved the link, posted it or both. "Posted" links to the Bluesky post. Repeat saves and shares collapse to the latest of each. The viewer's own saves and shares are left out. Like Popular, it shows the page title and never a saver's.

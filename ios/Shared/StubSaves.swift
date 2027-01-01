@@ -16,6 +16,12 @@
       var pageTitle: String?
     }
 
+    private struct New: Decodable {
+      let url: String
+      let note: String?
+      let tags: [String]?
+    }
+
     private struct Edit: Decodable {
       let title: String?
       let description: String?
@@ -47,12 +53,21 @@
       saves = Mutex(isEmpty ? [] : Self.examples())
     }
 
+    func isFirstRequest() -> Bool {
+      asked.withLock { count in
+        count += 1
+        return count == 1
+      }
+    }
+
     func respond(to request: URLRequest, _ body: Data) throws -> (status: Int, body: String) {
       let url = request.url!
       let query = Dictionary(
         (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { $1 })
       if url.path() == "/api/tags" { return (200, try json(tags())) }
       switch request.httpMethod {
+      case "POST":
+        return try create(JSONDecoder().decode(New.self, from: body))
       case "PATCH":
         return edit(url.lastPathComponent, try JSONDecoder().decode(Edit.self, from: body))
       case "DELETE":
@@ -75,7 +90,7 @@
         return words.allSatisfy { text.contains($0) }
           && (query["tag"].map(save.tags.contains) ?? true)
           && (query["domain"].map { URL(string: save.url)?.host() == $0 } ?? true)
-          && (query["url"].map { $0 == save.url } ?? true)
+          && (query["url"].map { Self.withoutScenario($0) == save.url } ?? true)
           && (query["cursor"].map { save.savedAt < $0 } ?? true)
       }
       var page = Array(found.prefix(Self.pageSize))
@@ -93,6 +108,24 @@
         for tag in save.tags { counts[tag, default: 0] += 1 }
       }
       return TagsAnswer(tags: counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { .init(name: $0.key, count: $0.value) })
+    }
+
+    /// Fails if the note says "fail". If it says "lost" the save is made, but no answer comes.
+    private func create(_ new: New) throws -> (status: Int, body: String) {
+      if new.note?.contains("fail") == true {
+        return (502, #"{"error":"upstream_failed","message":"Your account’s server didn’t accept that. Try again in a moment."}"#)
+      }
+      let time = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+      saves.withLock {
+        $0.insert(Save(rkey: "new-\($0.count)", url: Self.withoutScenario(new.url), tags: new.tags ?? [], savedAt: time, saverNote: new.note), at: 0)
+      }
+      if new.note?.contains("lost") == true { throw URLError(.timedOut) }
+      return (201, #"{"rkey":"new"}"#)
+    }
+
+    /// The share extension is told its scenario in the link itself.
+    private static func withoutScenario(_ url: String) -> String {
+      url.replacing(/[?&]stub=[^&#]*/, with: "")
     }
 
     private func edit(_ rkey: String, _ edit: Edit) -> (status: Int, body: String) {

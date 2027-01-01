@@ -11,14 +11,6 @@ struct SuggestionsTests {
     var words: [String] = []
   }
 
-  private func until(_ isTrue: () -> Bool, _ location: SourceLocation = #_sourceLocation) async {
-    for _ in 0..<1000 {
-      if isTrue() { return }
-      try? await Task.sleep(for: .milliseconds(5))
-    }
-    Issue.record("Waited too long", sourceLocation: location)
-  }
-
   /// Long enough for an answer that must not be used to have arrived.
   private func settle() async { try? await Task.sleep(for: .milliseconds(150)) }
 

@@ -18,14 +18,6 @@ struct SavesListTests {
     return (list, session)
   }
 
-  private func until(_ isTrue: () -> Bool, _ location: SourceLocation = #_sourceLocation) async {
-    for _ in 0..<1000 {
-      if isTrue() { return }
-      try? await Task.sleep(for: .milliseconds(5))
-    }
-    Issue.record("Waited too long", sourceLocation: location)
-  }
-
   /// Long enough for an answer that must not be used to have arrived.
   private func settle() async { try? await Task.sleep(for: .milliseconds(150)) }
 
@@ -286,6 +278,50 @@ struct SavesListTests {
     #expect(session.hasEnded && list.saves == nil && list.problem == nil)
   }
 
+  // MARK: Coming back to the app
+
+  @Test func showsASaveMadeMeanwhile() async {
+    let server = Server(answer: Self.paged(["a"]))
+    let (list, _) = await shown(server)
+    server.answer(with: Self.paged(["new", "a"]))
+    list.comeBack()
+    await until { keys(list) == ["new", "a"] }
+
+    list.disappear()
+    let before = server.requests.count
+    list.comeBack()
+    await settle()
+    #expect(server.requests.count == before)  // it loads when it is next in view
+  }
+
+  @Test func aTokenForgottenMeanwhileClearsTheList() async {
+    let server = Server(answer: Self.echo)
+    let store = StubTokenStore("token")
+    let session = server.session(keeping: store)
+    let list = SavesList(session: session, pauses: Self.quick)
+    list.appear()
+    await until { list.saves != nil && !list.tags.isEmpty }
+    store.token = nil
+    session.reread()
+    list.comeBack()
+    #expect(!session.isSignedIn && list.saves == nil && list.tags.isEmpty)
+  }
+
+  @Test func anotherTokenLoadsThatAccountsSaves() async {
+    let server = Server(answer: Self.paged(["a"]))
+    let store = StubTokenStore("token")
+    let session = server.session(keeping: store)
+    let list = SavesList(session: session, pauses: Self.quick)
+    list.appear()
+    await until { list.saves != nil }
+    server.answer(with: Self.paged(["theirs"], me: Server.me("b")))
+    store.token = "other"
+    session.reread()
+    #expect(list.saves == nil)
+    await until { list.saves != nil }
+    #expect(keys(list) == ["theirs"] && server.lists.last?.token == "Bearer other")
+  }
+
   // MARK: Editing
 
   /// One account's saves that can be changed, kept as the JSON for each.
@@ -339,7 +375,7 @@ struct SavesListTests {
     await until { list.saves?.count == 1 }
     await list.edit(try #require(list.saves?.first))
     let edit = try #require(list.editing)
-    edit.toggle("design")
+    edit.tags.toggle("design")
     await list.finish(edit)
     #expect(list.saves?.isEmpty == true)
     #expect(server.requests.first { $0.method == "PATCH" }?.body == #"{"tags":[]}"#)
@@ -367,7 +403,7 @@ struct SavesListTests {
       request.query["url"] == nil ? try Self.echo(request) : Server.list([Server.save("a", source: "semble"), Server.save("a", tags: ["added", "elsewhere"])])
     }
     await list.edit(try #require(list.saves?.first))
-    #expect(list.editing?.tags == ["added", "elsewhere"])
+    #expect(list.editing?.tags.chosen == ["added", "elsewhere"])
     #expect(list.editing?.save.source == "community")
   }
 

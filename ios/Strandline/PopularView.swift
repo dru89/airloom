@@ -20,7 +20,7 @@ struct PopularView: View {
         .toolbar { AccountButton(sheet: $sheet) }
     }
     // Which links are marked depends on who is signed in.
-    .task(id: session.isSignedIn) { await load() }
+    .task(id: session.visit) { await load() }
   }
 
   @ViewBuilder

@@ -91,6 +91,11 @@ final class SavesList {
     if session.isSignedIn { reload() }
   }
 
+  /// Call when the app comes back to the front. The list may have been in view all along.
+  func comeBack() {
+    if isShown, session.isSignedIn { reload() }
+  }
+
   /// Call when it goes out of view. Nobody is waiting for titles then.
   func disappear() {
     isShown = false
