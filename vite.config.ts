@@ -12,7 +12,8 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     proxy: {
-      '/api': {
+      // With only '/api', it would take web/api.ts too.
+      '^/api/': {
         target: API,
         configure: (proxy) =>
           // The API refuses changes from other origins, and this page is served from another port.
