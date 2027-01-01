@@ -217,7 +217,7 @@ Edit opens the same editor as [Popular](#popular), for that save and not the lat
 
 ### Saving from the iOS share sheet
 
-The share sheet has room for a note and tags before saving, so it asks for them in the same form. Nothing is sent until Save is pressed, and the form says that anyone can see a save. It never sends the page's title, as that isn't the saver's title and the server finds it itself.
+The share sheet has room for a note and tags before saving, so it asks for them in the same form. Nothing is sent until Save is pressed, and the form says that anyone can see a save. It sends the title the browser gave it as `browserTitle`, and shows it first. The server uses that only if it can't read the page's own (see [Titles](#titles)).
 
 - **A link that is already saved** opens its latest community save for editing, as the button on Popular does, and there is no way to make a second save. Someone who wants one can use the box on Your saves. A link saved only on Semble can also be saved here.
 - The check for that starts when the sheet opens, and Save waits for it. Typing doesn't: a save's tags join those already chosen, and its note is shown beside one already begun, which replaces it. If the check fails the form says so and offers to try again, because guessing could make a second save.

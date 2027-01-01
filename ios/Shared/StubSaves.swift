@@ -18,6 +18,7 @@
 
     private struct New: Decodable {
       let url: String
+      let browserTitle: String?
       let note: String?
       let tags: [String]?
     }
@@ -110,14 +111,18 @@
       return TagsAnswer(tags: counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { .init(name: $0.key, count: $0.value) })
     }
 
-    /// Fails if the note says "fail". If it says "lost" the save is made, but no answer comes.
+    /// Fails if the note says "fail". If it says "lost" the save is made, but no answer comes. No page
+    /// can be read here, so the browser's title always becomes the saver's.
     private func create(_ new: New) throws -> (status: Int, body: String) {
       if new.note?.contains("fail") == true {
         return (502, #"{"error":"upstream_failed","message":"Your account’s server didn’t accept that. Try again in a moment."}"#)
       }
       let time = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
       saves.withLock {
-        $0.insert(Save(rkey: "new-\($0.count)", url: Self.withoutScenario(new.url), tags: new.tags ?? [], savedAt: time, saverNote: new.note), at: 0)
+        $0.insert(
+          Save(
+            rkey: "new-\($0.count)", url: Self.withoutScenario(new.url), tags: new.tags ?? [], savedAt: time, saverTitle: new.browserTitle,
+            saverNote: new.note), at: 0)
       }
       if new.note?.contains("lost") == true { throw URLError(.timedOut) }
       return (201, #"{"rkey":"new"}"#)

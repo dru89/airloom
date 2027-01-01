@@ -7,6 +7,7 @@ struct NewSaveTests {
   private typealias Server = SavesServer
 
   private static let link = "https://example.com/a"
+  private static let title = "The page’s title"
 
   /// Answers with these saves of the link, and with `posting` or `patching` to a change.
   private nonisolated static func answers(
@@ -25,12 +26,12 @@ struct NewSaveTests {
     }
   }
 
-  private func form(_ server: SavesServer, token: String? = "token") -> NewSave {
-    NewSave(SharedLink(url: Self.link, title: "The page’s title"), session: server.session(token: token))
+  private func form(_ server: SavesServer, title: String? = title, token: String? = "token") -> NewSave {
+    NewSave(SharedLink(url: Self.link, title: title), session: server.session(token: token))
   }
 
-  private func checked(_ server: SavesServer) async -> NewSave {
-    let form = form(server)
+  private func checked(_ server: SavesServer, title: String? = title) async -> NewSave {
+    let form = form(server, title: title)
     await form.check()
     return form
   }
@@ -56,13 +57,13 @@ struct NewSaveTests {
 
     await form.save()
     #expect(writes(server) == ["POST /api/saves"] && form.phase == .done("Saved") && !form.wouldLose)
-    // Without the page's title, which the saver didn't write.
-    #expect(try fields(server) == ["url": Self.link, "tags": ["design"], "note": "Worth keeping"])
+    // The title isn't sent as `title`, since the saver didn't write it.
+    #expect(try fields(server) == ["url": Self.link, "browserTitle": Self.title, "tags": ["design"], "note": "Worth keeping"])
   }
 
   @Test func leavesOutWhatIsEmpty() async throws {
     let server = Server(answer: Self.answers())
-    let form = await checked(server)
+    let form = await checked(server, title: nil)
     form.note = "  "
     #expect(!form.wouldLose)
     await form.save()
@@ -175,7 +176,55 @@ struct NewSaveTests {
     #expect(try fields(server) == ["tags": ["design"], "note": "Second"])
   }
 
+  /// The server kept the browser's title as the saver's, which is no change to send back.
+  @Test func aLostAnswerThatKeptTheTitleIsDone() async throws {
+    let server = Server(answer: Self.answers(posting: { throw URLError(.timedOut) }))
+    let form = await checked(server)
+    form.note = "Typed"
+    await form.save()
+    #expect(try fields(server)["browserTitle"] as? String == Self.title)
+
+    server.answer(with: Self.answers([Server.save("made", title: Self.title, note: "Typed")]))
+    await form.save()
+    #expect(writes(server) == ["POST /api/saves"] && form.phase == .done("Already saved"))
+  }
+
+  @Test func anEditAfterALostAnswerLeavesTheTitleOut() async throws {
+    let server = Server(answer: Self.answers(posting: { throw URLError(.timedOut) }))
+    let form = await checked(server)
+    form.note = "First"
+    await form.save()
+    form.note = "Second"
+
+    server.answer(with: Self.answers([Server.save("made", title: Self.title, note: "First")]))
+    await form.save()
+    #expect(form.workedAfterAll && form.phase == .writing)
+    await form.save()
+    #expect(writes(server) == ["POST /api/saves", "PATCH /api/saves/made"])
+    #expect(try fields(server) == ["note": "Second"])
+  }
+
+  @Test func aRetryAfterALostAnswerSendsTheTitleAgain() async throws {
+    let server = Server(answer: Self.answers(posting: { throw URLError(.timedOut) }))
+    let form = await checked(server)
+    await form.save()
+    server.answer(with: Self.answers())
+    await form.save()
+    #expect(writes(server) == ["POST /api/saves", "POST /api/saves"])
+    #expect(try fields(server) == ["url": Self.link, "browserTitle": Self.title])
+  }
+
   // MARK: Saved already
+
+  @Test(arguments: [nil, "Mine"])
+  func changingASaveLeavesTheTitleOut(saverTitle: String?) async throws {
+    let server = Server(answer: Self.answers([Server.save("a", title: saverTitle, note: "Old")]))
+    let form = await checked(server)
+    form.note = "New"
+    await form.save()
+    #expect(writes(server) == ["PATCH /api/saves/a"])
+    #expect(try fields(server) == ["note": "New"])
+  }
 
   @Test func opensTheNewestCommunitySave() async throws {
     let server = Server(

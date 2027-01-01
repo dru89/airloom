@@ -61,7 +61,7 @@ struct NewSaveView: View {
           .accessibilityElement(children: .combine)
         } footer: {
           if form.canSave || form.phase == .sending {
-            Text(isSavedAlready ? "Anyone can see it, with your note and tags." : "When you save this, anyone can see it, with your note and tags.")
+            Text(whoCanSee)
           } else if case .checking = form.known, form.isSignedIn, !form.isReadOnly {
             // Takes the place of the other words, so that nothing moves under someone who is typing.
             Text("Checking whether you’ve saved this…")
@@ -125,6 +125,14 @@ struct NewSaveView: View {
 
   private var title: String {
     if case .saved(let save) = form.known { save.saverTitle ?? save.pageTitle ?? form.link.name } else { form.link.name }
+  }
+
+  /// A new save may publish the title that the browser gave, so it says so.
+  private var whoCanSee: String {
+    if isSavedAlready { return "Anyone can see it, with your note and tags." }
+    return form.link.title == nil
+      ? "When you save this, anyone can see it, with your note and tags."
+      : "When you save this, anyone can see it, with its title, your note and your tags."
   }
 
   /// What someone needs to know before they save, if anything. The latest problem comes first.
