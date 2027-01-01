@@ -115,12 +115,6 @@ struct SignInView: View {
       signingIn = nil
     }
   }
-
-  private func announce(_ text: String, priority: AttributeScopes.AccessibilityAttributes.AnnouncementPriorityAttribute.AnnouncementPriority) {
-    var announcement = AttributedString(text)
-    announcement.accessibilitySpeechAnnouncementPriority = priority
-    AccessibilityNotification.Announcement(announcement).post()
-  }
 }
 
 struct PrivacyLink: View {

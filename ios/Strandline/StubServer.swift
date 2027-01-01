@@ -7,7 +7,7 @@
   /// The tests use it. To see a state that needs an account, run the app with `STRANDLINE_STUB` set to
   /// one of the cases of `Scenario`.
   nonisolated final class StubServer: URLProtocol {
-    typealias Answer = @Sendable (_ request: URLRequest, _ body: Data) throws -> (status: Int, body: String)
+    typealias Answer = @Sendable (_ request: URLRequest, _ body: Data) async throws -> (status: Int, body: String)
 
     /// Says which stub a request is for, since the system makes the instances of this class.
     private static let header = "X-Stub"
@@ -22,22 +22,31 @@
       return configuration
     }
 
+    private var answering: Task<Void, Never>?
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
+    override func stopLoading() { answering?.cancel() }
 
     override func startLoading() {
-      do {
-        guard let id = request.value(forHTTPHeaderField: Self.header), let answer = Self.answers.withLock({ $0[id] }) else {
-          throw URLError(.unsupportedURL)
+      let request = request
+      let answer = request.value(forHTTPHeaderField: Self.header).flatMap { id in Self.answers.withLock { $0[id] } }
+      let body = request.httpBodyStream.map(Self.read) ?? Data()
+      // The system calls this class from its own thread, but only reads what it is given here.
+      nonisolated(unsafe) let stub = self
+      answering = Task {
+        do {
+          guard let answer else { throw URLError(.unsupportedURL) }
+          let (status, text) = try await answer(request, body)
+          guard !Task.isCancelled else { return }
+          let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+          stub.client?.urlProtocol(stub, didReceive: response, cacheStoragePolicy: .notAllowed)
+          stub.client?.urlProtocol(stub, didLoad: Data(text.utf8))
+          stub.client?.urlProtocolDidFinishLoading(stub)
+        } catch {
+          guard !Task.isCancelled else { return }
+          stub.client?.urlProtocol(stub, didFailWithError: error)
         }
-        let (status, body) = try answer(request, request.httpBodyStream.map(Self.read) ?? Data())
-        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(body.utf8))
-        client?.urlProtocolDidFinishLoading(self)
-      } catch {
-        client?.urlProtocol(self, didFailWithError: error)
       }
     }
 
@@ -68,7 +77,12 @@
     enum Scenario: String {
       /// Nobody is signed in. Signing in works.
       case signedOut = "signed-out"
+      /// Signed in, with two pages of saves. Edits and removals work, unless the note says "fail".
       case signedIn = "signed-in"
+      /// Signed in, with nothing saved.
+      case empty
+      /// Signed in to an account that Strandline can't change.
+      case readOnly = "read-only"
       /// Signing in ends with a place in line.
       case waiting
       /// The server no longer knows the app's token.
@@ -80,22 +94,23 @@
     @MainActor
     static func sessionFromEnvironment() -> Session? {
       guard let scenario = ProcessInfo.processInfo.environment["STRANDLINE_STUB"].flatMap(Scenario.init) else { return nil }
-      let isSignedIn = [.signedIn, .ended, .offline].contains(scenario)
+      let isSignedIn = [.signedIn, .empty, .readOnly, .ended, .offline].contains(scenario)
+      let saves = StubSaves(isEmpty: scenario == .empty)
       return Session(
-        api: API(configuration: configuration { try respond(to: $0, $1, in: scenario) }), store: StubTokenStore(isSignedIn ? "stub" : nil),
+        api: API(configuration: configuration { try respond(to: $0, $1, in: scenario, saves) }), store: StubTokenStore(isSignedIn ? "stub" : nil),
         openBrowser: { _ in
           URL(string: "https://strandline.link/app/signed-in?" + (scenario == .waiting ? "sign-in=waiting&until=2027-01-09" : "code=stub"))!
         })
     }
 
-    private static func respond(to request: URLRequest, _ body: Data, in scenario: Scenario) throws -> (status: Int, body: String) {
+    private static func respond(to request: URLRequest, _ body: Data, in scenario: Scenario, _ saves: StubSaves) throws -> (status: Int, body: String) {
       if scenario == .offline { throw URLError(.notConnectedToInternet) }
       let hasAccount = scenario != .ended && request.value(forHTTPHeaderField: "Authorization") != nil
       switch request.url!.path() {
       case "/api/popular":
         return (200, popular(savedByYou: hasAccount))
       case "/api/me":
-        return (200, hasAccount ? #"{"account":{"did":"did:plc:stub","handle":"you.example.com","canWrite":true,"avatarUrl":null}}"# : #"{"account":null}"#)
+        return (200, hasAccount ? #"{"account":{"did":"did:plc:stub","handle":"you.example.com","canWrite":\#(scenario != .readOnly),"avatarUrl":null}}"# : #"{"account":null}"#)
       case "/api/suggestions":
         return (200, #"{"accounts":[{"did":"did:plc:stub","handle":"you.example.com","displayName":"You","avatarUrl":null}]}"#)
       case "/api/app/login":
@@ -105,6 +120,8 @@
         return (200, #"{"url":"https://example.com/"}"#)
       case "/api/app/session":
         return (200, #"{"token":"stub"}"#)
+      case let path where path.hasPrefix("/api/saves") || path == "/api/tags":
+        return hasAccount ? try saves.respond(to: request, body) : (401, #"{"error":"signed_out","message":"Sign in first"}"#)
       default:
         return (204, "")
       }

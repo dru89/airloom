@@ -1,0 +1,26 @@
+import SwiftUI
+
+/// The app's tabs, and the account sheets that open from any of them.
+struct MainView: View {
+  enum Page { case popular, saves }
+
+  @State private var page = Page.popular
+  @State private var sheet: AccountSheet?
+
+  var body: some View {
+    TabView(selection: $page) {
+      Tab("Popular", systemImage: "chart.bar.fill", value: .popular) {
+        PopularView(sheet: $sheet)
+      }
+      Tab("Your saves", systemImage: "bookmark.fill", value: .saves) {
+        SavesView(sheet: $sheet) { page = .popular }
+      }
+    }
+    .sheet(item: $sheet) { sheet in
+      switch sheet {
+      case .signIn: SignInView()
+      case .account: AccountView()
+      }
+    }
+  }
+}

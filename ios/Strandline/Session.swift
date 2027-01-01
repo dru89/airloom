@@ -7,6 +7,13 @@ import Observation
 final class Session {
   typealias OpenBrowser = (URL) async throws -> URL
 
+  enum Change {
+    case signedIn
+    case signedOut
+    /// The server ended the sign-in.
+    case ended
+  }
+
   /// The signed-in account, or nil until the server has said who it is.
   private(set) var account: Account?
   /// True when the server ended the sign-in, rather than the person.
@@ -18,6 +25,7 @@ final class Session {
   private let api: API
   private let store: any TokenStore
   private let openBrowser: OpenBrowser
+  @ObservationIgnored private var watchers: [(Change) -> Void] = []
 
   init(
     api: API = API(), store: any TokenStore = KeychainTokenStore(), openBrowser: @escaping OpenBrowser = SignInBrowser().open
@@ -26,6 +34,12 @@ final class Session {
     self.store = store
     self.openBrowser = openBrowser
     token = store.read()
+  }
+
+  /// Runs `act` as soon as someone signs in or out, so that nothing of one account's is left for the
+  /// next. A view that isn't showing would notice too late.
+  func onChange(_ act: @escaping (Change) -> Void) {
+    watchers.append(act)
   }
 
   /// Calls the API as the signed-in account, or as nobody.
@@ -75,6 +89,7 @@ final class Session {
       account = nil
       hasEnded = false
       token = collected.token
+      tell(.signedIn)
       await refresh()
     }
   }
@@ -83,6 +98,7 @@ final class Session {
   func signOut() async {
     guard let old = token else { return }
     forget()
+    tell(.signedOut)
     _ = try? await api.send("POST", "/api/logout", token: old)
   }
 
@@ -91,6 +107,11 @@ final class Session {
     guard let sent, sent == token else { return }
     forget()
     hasEnded = true
+    tell(.ended)
+  }
+
+  private func tell(_ change: Change) {
+    for act in watchers { act(change) }
   }
 
   private func forget() {

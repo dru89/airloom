@@ -6,6 +6,8 @@ struct Account: Decodable, Equatable {
   let did: String
   /// Nil when the handle could not be verified.
   let handle: String?
+  /// False when Strandline can only look at this account's saves, and not change them.
+  let canWrite: Bool
   let avatarUrl: String?
 
   var name: String { handle.map { "@\($0)" } ?? "\(did.prefix(16))…" }

@@ -94,11 +94,11 @@ The live site also has a dashboard in Fly's Grafana. To add it, open https://fly
 
 ## The iOS app
 
-`ios/` has an app for iOS 26 or later. It shows popular links and lets you sign in. Open `ios/Strandline.xcodeproj` in Xcode 27 or later, or run its tests:
+`ios/` has an app for iOS 26 or later. It shows popular links and, once you sign in, your saves, which you can search, narrow by tag or domain, edit and remove. Open `ios/Strandline.xcodeproj` in Xcode 27 or later, or run its tests:
 
     xcodebuild test -project ios/Strandline.xcodeproj -scheme Strandline -destination 'platform=iOS Simulator,name=iPhone 17'
 
-Every build uses the live site. To see a debug build with made-up data instead, set `STRANDLINE_STUB` to one of the scenarios in `ios/Strandline/StubServer.swift`. CI doesn't build the app, so run its tests before merging a change to it.
+Every build uses the live site, so a save edited or removed in the app is really changed in your account, where anyone can see it. Use the test account. To see a debug build with made-up data instead, set `STRANDLINE_STUB` to one of the scenarios in `ios/Strandline/StubServer.swift`. CI doesn't build the app, so run its tests before merging a change to it.
 
 ## Deploying
 
