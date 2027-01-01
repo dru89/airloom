@@ -1,10 +1,7 @@
 import SwiftUI
 
 struct PopularView: View {
-  private enum Sheet: Identifiable {
-    case signIn, account
-    var id: Self { self }
-  }
+  @Binding var sheet: AccountSheet?
 
   private static let shownLinks = 5
   private static let buildNumber =
@@ -15,46 +12,15 @@ struct PopularView: View {
   /// Nil until they have been loaded once.
   @State private var links: [PopularLink]?
   @State private var problem: String?
-  @State private var sheet: Sheet?
 
   var body: some View {
     NavigationStack {
       content
         .navigationTitle("Strandline")
-        .toolbar { accountButton }
-    }
-    .sheet(item: $sheet) { sheet in
-      switch sheet {
-      case .signIn: SignInView()
-      case .account: AccountView()
-      }
+        .toolbar { AccountButton(sheet: $sheet) }
     }
     // Which links are marked depends on who is signed in.
     .task(id: session.isSignedIn) { await load() }
-  }
-
-  @ToolbarContentBuilder
-  private var accountButton: some ToolbarContent {
-    if session.isSignedIn {
-      ToolbarItem(placement: .topBarTrailing) {
-        Button {
-          sheet = .account
-        } label: {
-          if let account = session.account {
-            Face(name: account.name, avatarUrl: account.avatarUrl)
-          } else {
-            Image(systemName: "person.crop.circle")
-          }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(session.account.map { "Your account, \($0.name)" } ?? "Your account")
-      }
-      .sharedBackgroundVisibility(.hidden)
-    } else {
-      ToolbarItem(placement: .topBarTrailing) {
-        Button("Sign in") { sheet = .signIn }
-      }
-    }
   }
 
   @ViewBuilder
