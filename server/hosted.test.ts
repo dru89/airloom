@@ -7,11 +7,11 @@ const ALICE = 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa'
 const PDS = 'https://pds.example'
 const ORIGIN = 'https://strandline.example'
 const key = await JoseKey.generate(['ES256'], 'test-key')
-Object.assign(process.env, { PUBLIC_URL: ORIGIN, OAUTH_PRIVATE_KEY: JSON.stringify(key.privateJwk), ANYONE_CAN_SAVE: 'true' })
+Object.assign(process.env, { PUBLIC_URL: ORIGIN, OAUTH_PRIVATE_KEY: JSON.stringify(key.privateJwk), ANYONE_CAN_SAVE: 'true', IOS_APP_ID: 'ABCDE12345.com.example.app' })
 
 const { createApp } = await import('./api.ts')
 const { BOT_LIMIT } = await import('./config.ts')
-const { createAuth } = await import('./auth.ts')
+const { challengeFor, createAuth } = await import('./auth.ts')
 const { openAuthDb } = await import('./auth-db.ts')
 const { SAVES_STREAM, saveCursor } = await import('./cursor.ts')
 const { openIndex } = await import('./db.ts')
@@ -93,6 +93,23 @@ test('signs in with its key, and keeps the cookie to HTTPS', async () => {
   const session = cookiesOf(callback).find((cookie) => cookie.startsWith('strandline_session'))!.split(';')[0]!
   const { account } = await (await app.request(`${ORIGIN}/api/me`, { headers: { cookie: session } })).json()
   assert.deepEqual([account.did, account.canWrite], [ALICE, true])
+})
+
+test('a sign-in from the app ends at an address that only the app it names can catch', async () => {
+  const site = await app.request(`${ORIGIN}/.well-known/apple-app-site-association`)
+  assert.match(site.headers.get('content-type')!, /^application\/json/)
+  assert.deepEqual(await site.json(), { webcredentials: { apps: ['ABCDE12345.com.example.app'] } })
+
+  const login = await app.request(`${ORIGIN}/api/app/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ account: 'alice.example', challenge: challengeFor('secret') }),
+  })
+  const state = new URL((await login.json()).url).searchParams.get('request_uri')!.replace('urn:state:', '')
+  const callback = await app.request(`${ORIGIN}/api/oauth/callback?${new URLSearchParams({ state, iss: PDS, code: 'code' })}`)
+  const end = new URL(callback.headers.get('location')!)
+  assert.equal(end.origin + end.pathname, `${ORIGIN}/app/signed-in`)
+  assert.ok(end.searchParams.get('code'))
+  const opened = await app.request(end.href)
+  assert.deepEqual([opened.status, opened.headers.get('cache-control'), opened.headers.get('referrer-policy')], [200, 'no-store', 'no-referrer'])
 })
 
 test('sends other host names to the public one', async () => {

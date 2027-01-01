@@ -102,7 +102,7 @@ Two SQLite files. `index.db` can be deleted and rebuilt at any time. `auth.db` c
 - Steps only go forward. A file newer than the code, as after switching branches, is refused and left alone.
 - `auth.db` can only ever be migrated. It is copied first, with the same permissions, to `auth.db.before-upgrade.db`. The next start that has nothing to upgrade deletes the copy, since it holds live tokens.
 
-**auth.db**: OAuth state, OAuth sessions keyed by DID, browser sessions, who has joined or is waiting (`member`, and `admission` for whether new accounts are paused), what is hidden (`hidden`), and how much Strandline is used (`daily_total`). Browser tokens are stored hashed. Only one server may open it, because an OAuth refresh token works once. `npm run members` and `npm run hide` open it beside the server, but never touch those tokens. A lock on an empty file beside each database, `auth.db.lock` and `index.db.lock`, enforces this. The system lets go of it even after a crash.
+**auth.db**: OAuth state, OAuth sessions keyed by DID, browser sessions, which include the iOS app's, sign-ins that app has still to collect (`app_sign_in`), who has joined or is waiting (`member`, and `admission` for whether new accounts are paused), what is hidden (`hidden`), and how much Strandline is used (`daily_total`). Browser tokens are stored hashed. Only one server may open it, because an OAuth refresh token works once. `npm run members` and `npm run hide` open it beside the server, but never touch those tokens. A lock on an empty file beside each database, `auth.db.lock` and `index.db.lock`, enforces this. The system lets go of it even after a crash.
 
 Notes:
 
@@ -250,10 +250,22 @@ The backend holds all OAuth tokens. The browser gets an HTTP-only session cookie
 - On your own machine, open the app at `http://127.0.0.1`, not `localhost`. The callback lands on `127.0.0.1`, and a cookie set on one is not sent to the other.
 - Scopes ([permission spec](https://atproto.com/specs/permission)): `atproto`, `repo:community.lexicon.bookmarks.bookmark` and `repo:com.kipclip.annotation`. Both grant create, update and delete. Updating a bookmark is only for its tags.
 - For the localhost client the scopes are part of the client's ID, so changing them ends every sign-in at its next token refresh. A sign-in without a scope we need counts as signed out straight away, so people are asked once instead of meeting an error later.
-- State-changing requests must have a matching `Origin` header.
+- State-changing requests must have a matching `Origin` header. One with none at all is accepted only from the iOS app: with a token, or to start or collect a sign-in. Neither goes by a cookie, and a browser always names the origin.
 - Starting a sign-in sets a short-lived cookie that the callback must match, so a link can't sign you in to someone else's account.
 - Sign-ins last 14 days on localhost, the atproto spec's limit for public clients, and 90 hosted. A hosted client has no limit, but we read the follows of everyone signed in, so people who left shouldn't count for ever. If the account's server ends the session sooner, the browser is signed out too. Once a sign-in has run out in every browser, its tokens are deleted and its follows are no longer read.
 - One address can make 600 API requests a minute, or 120 when signed out, and start 20 sign-ins in 10 minutes. After that the answer is 429 with `Retry-After`. The addresses in one IPv6 /64 count as one. Counts are kept in memory. Behind a proxy, `CLIENT_IP_HEADER` names the header with the visitor's address.
+
+### Signing in from the iOS app
+
+The app never sees OAuth tokens either. It gets a session token of Strandline's own, and sends it as `Authorization: Bearer`. The token is kept hashed beside the browsers' and lasts as long. A request that brings one goes by it alone, and ignores cookies.
+
+1. The app makes a secret and sends its SHA-256, the challenge, with the handle to `POST /api/app/login`. It opens the address it gets back in the system's browser sheet.
+2. The OAuth callback sees that an app started this sign-in, so it sets no cookie. It sends the browser to the app's return address with a code, or with the reason it didn't work.
+3. The app trades the code and its secret for a token at `POST /api/app/session`. The code works once, for a minute, and a wrong secret spends it.
+
+The browser can't be tied to the app with a cookie, since the app made the first request. The secret does that job. Someone who sends you a link from their own app gets nobody signed in: their code is no use to your app, and they never see it.
+
+Hosted, the return address is `https://strandline.link/app/signed-in`. Only an app that the site names can catch it, which it does in `/.well-known/apple-app-site-association` from `IOS_APP_ID`. That publishes the Apple team ID, which isn't a secret. On localhost it is `strandline://signed-in`, which any app could claim, for trying the app against your own server.
 
 ### Signing in
 
@@ -334,6 +346,7 @@ JSON only, all under `/api`. The web app has no other way in, so iOS can use the
 | `PATCH /api/saves/:rkey` | Edit the saver's title, description, note or tags. Tags are replaced as a whole |
 | `DELETE /api/saves/:rkey` | Delete a community save and its annotation |
 | `GET /api/me`, `POST /api/login`, `GET /api/oauth/callback`, `POST /api/logout` | Session. `POST /api/login` takes an optional `returnTo` path |
+| `POST /api/app/login`, `POST /api/app/session` | Start a sign-in from the iOS app, and collect its token |
 
 After a successful write, update `index.db` immediately. The same event arriving on the stream is then a no-op.
 

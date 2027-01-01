@@ -59,6 +59,14 @@ export const ORIGIN = settings.origin
 /** Whether this is a public server rather than a copy on someone's own machine. */
 export const IS_HOSTED = settings.isHosted
 export const OAUTH_PRIVATE_KEY = settings.oauthPrivateKey
+/** The iOS app that may take over sign-ins at this address, or null for none. */
+export const IOS_APP_ID = settings.iosAppId
+export const APP_RETURN_PATH = '/app/signed-in'
+/**
+ * Where a sign-in in the iOS app ends. Only an app this site names can catch its HTTPS address. Any
+ * app can claim the other, which is for trying the app against a server on your own machine.
+ */
+export const APP_RETURN_URL = IS_HOSTED ? ORIGIN + APP_RETURN_PATH : 'strandline://signed-in'
 /** The header in which a proxy gives the visitor's address. Anyone can send it if there is no proxy. */
 export const CLIENT_IP_HEADER = settings.clientIpHeader
 /** Accounts Strandline may write to. Records are public, so this starts empty. */
@@ -73,6 +81,9 @@ export const USER_AGENT = IS_HOSTED ? `strandline (+${ORIGIN})` : 'strandline'
  * people who left shouldn't count for ever.
  */
 export const SESSION_DAYS = IS_HOSTED ? 90 : 14
+
+/** How long the iOS app has to collect a sign-in. It does so at once. */
+export const APP_CODE_MS = 60_000
 
 /** The saves stream has stopped if its cursor is older. Reading repos again can hold it up for a while. */
 export const HEALTHY_CURSOR_MS = 15 * 60_000

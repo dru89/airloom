@@ -98,10 +98,14 @@ export class Members {
       .run(did, at, at)
   }
 
+  #signOut(did: string): void {
+    for (const table of ['browser_session', 'app_sign_in']) this.#db.prepare(`DELETE FROM ${table} WHERE did = ?`).run(did)
+  }
+
   /** Signs an account out everywhere and keeps it out. The server drops its tokens within the hour. */
   remove(did: string): boolean {
     return this.#db.transaction(() => {
-      this.#db.prepare('DELETE FROM browser_session WHERE did = ?').run(did)
+      this.#signOut(did)
       return this.#db.prepare('UPDATE member SET removed_at = ? WHERE did = ?').run(new Date().toISOString(), did).changes > 0
     })()
   }
@@ -109,7 +113,7 @@ export class Members {
   /** Deletes what is kept about an account, for someone who asks. It can join again as if it were new. */
   forget(did: string): boolean {
     return this.#db.transaction(() => {
-      this.#db.prepare('DELETE FROM browser_session WHERE did = ?').run(did)
+      this.#signOut(did)
       return this.#db.prepare('DELETE FROM member WHERE did = ?').run(did).changes > 0
     })()
   }

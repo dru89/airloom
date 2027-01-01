@@ -73,6 +73,29 @@ export interface SignInResponse {
   url: string
 }
 
+/**
+ * Starts a sign-in from the iOS app. The app opens the `url` it gets back in a browser, which ends at
+ * the app's return address with either a `code`, or `sign-in` set to `cancelled`, `failed` or
+ * `waiting`, the last with the day to come back in `until` if there is one.
+ */
+export interface AppSignInRequest {
+  /** A handle or DID. */
+  account: string
+  /** The SHA-256 of a secret made for this sign-in, as base64url without padding. */
+  challenge: string
+}
+
+/** Collects that sign-in. The code works once, for a minute. */
+export interface AppSessionRequest {
+  code: string
+  secret: string
+}
+
+export interface AppSessionResponse {
+  /** Send it as `Authorization: Bearer` with every request. */
+  token: string
+}
+
 /** One of the signed-in account's own saves. */
 export interface OwnSave {
   rkey: string
@@ -197,6 +220,7 @@ export interface ErrorResponse {
     | 'invalid_request'
     | 'unknown_handle'
     | 'signed_out'
+    | 'sign_in_expired'
     | 'writes_not_allowed'
     | 'wrong_origin'
     | 'upstream_failed'
