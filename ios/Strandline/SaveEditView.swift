@@ -82,9 +82,7 @@ struct SaveEditView: View {
         }
       }
       .alert(alertTitle, isPresented: $isAsking, presenting: question, actions: answers) { question in
-        if case .remove = question, let words = edit.removedToo {
-          Text("This also deletes your \(words).")
-        }
+        if case .remove = question, let warning = edit.removalWarning { Text(warning) }
       }
     }
     .presentationSizing(.form)

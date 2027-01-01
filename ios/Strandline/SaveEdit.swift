@@ -37,7 +37,10 @@ final class SaveEdit: Identifiable {
   /// Whether closing the editor would lose something, including a tag that was typed and not added.
   var wouldLose: Bool { isChanged || tags.isFinding }
 
-  /// What goes with the save, and wouldn't come back by saving the link again.
+  /// What to say when asking whether to remove the save: what goes with it, and wouldn't come back by
+  /// saving the link again.
+  var removalWarning: String? { removedToo.map { "This also deletes your \($0)." } }
+
   var removedToo: String? {
     var words: [String] = []
     if save.saverNote != nil { words.append("note") }

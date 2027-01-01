@@ -68,6 +68,8 @@ struct TagLabel: View {
   let name: String
   var count: Int?
   var isChosen = false
+  /// For a tag in a list, where it is only one of many things to read.
+  var isSmall = false
 
   var body: some View {
     HStack(spacing: 6) {
@@ -77,11 +79,11 @@ struct TagLabel: View {
           .foregroundStyle(isChosen ? AnyShapeStyle(.background.opacity(0.8)) : AnyShapeStyle(.secondary))
       }
     }
-    .font(.subheadline)
+    .font(isSmall ? .footnote : .subheadline)
     .multilineTextAlignment(.leading)
     .foregroundStyle(isChosen ? AnyShapeStyle(.background) : AnyShapeStyle(Color.primary))
-    .padding(.horizontal, 12)
-    .padding(.vertical, 6)
+    .padding(.horizontal, isSmall ? 9 : 12)
+    .padding(.vertical, isSmall ? 3 : 6)
     .background(isChosen ? AnyShapeStyle(Color.primary) : AnyShapeStyle(Color(.tertiarySystemFill)), in: .rect(cornerRadius: 16))
     .contentShape(.rect)
   }

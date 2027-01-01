@@ -52,6 +52,15 @@ struct SavesView: View {
     // These are out here so that an open editor outlives a sign-in that ends.
     .sheet(item: $list.editing) { SaveEditView(edit: $0) }
     .sheet(isPresented: $isPickingTag) { TagPicker() }
+    .alert("Remove save?", isPresented: $list.isAskingToRemove, presenting: list.removal) { removal in
+      Button("Keep it", role: .cancel) {}
+      Button("Remove", role: .destructive) {
+        Task { await list.remove(removal) }
+      }
+    } message: { removal in
+      // A swipe can land on the wrong row, so this says which one it was.
+      Text([removal.save.title, removal.removalWarning].compactMap(\.self).joined(separator: "\n\n"))
+    }
     .onAppear { list.appear() }
     .onDisappear { list.disappear() }
     .onChange(of: session.isSignedIn) { isPickingTag = false }
@@ -62,7 +71,7 @@ struct SavesView: View {
 
   /// None under a sheet, or on the other tab.
   private var actions: PageActions? {
-    guard isShown, session.isSignedIn, sheet == nil, list.editing == nil, !isPickingTag else { return nil }
+    guard isShown, session.isSignedIn, sheet == nil, list.editing == nil, !list.isAskingToRemove, !isPickingTag else { return nil }
     return PageActions(
       refresh: { Task { await list.refresh() } },
       search: {

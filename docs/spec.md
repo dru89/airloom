@@ -216,6 +216,10 @@ The viewer's tags are beside the list, or above it on a phone, with a block for 
 
 Edit opens the same editor as [Popular](#popular), for that save and not the latest of its link. Here it can also change the title, and the description if there is one.
 
+In the iOS app a save has no buttons for this, to leave room for more saves. Swiping it left shows Edit and Remove, and swiping all the way is the same as pressing Remove. Holding it opens a menu with both, which also works with a pointer, and VoiceOver has them as actions. None of these is there for a save that Strandline can't change.
+
+Removing from the list always asks first, since a long swipe is easy to make by accident. The question names the save, and the note, title, description and tags that go with it, from the list as it was last loaded. Edit reads the save again first, because saving tags replaces them all. The list does one of these at a time. The save fades while it waits, and says so if it didn't work.
+
 ### Saving from the iOS share sheet
 
 The share sheet has room for a note and tags before saving, so it asks for them in the same form. Nothing is sent until Save is pressed, and the form says that anyone can see a save. It sends the title the browser gave it as `browserTitle`, and shows it first. The server uses that only if it can't read the page's own (see [Titles](#titles)).

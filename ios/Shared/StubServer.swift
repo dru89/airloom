@@ -79,7 +79,8 @@
     enum Scenario: String {
       /// Nobody is signed in. Signing in works.
       case signedOut = "signed-out"
-      /// Signed in, with two pages of saves. Edits and removals work, unless the note says "fail".
+      /// Signed in, with two pages of saves. Edits work, unless the note says "fail", and removals
+      /// unless the save has the tag "fail".
       case signedIn = "signed-in"
       /// Signed in, with nothing saved.
       case empty

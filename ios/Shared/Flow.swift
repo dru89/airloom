@@ -3,6 +3,8 @@ import SwiftUI
 /// Puts views side by side, and starts a new line when one doesn't fit.
 struct Flow: Layout {
   var spacing: CGFloat = 8
+  /// Between lines, if that isn't the same.
+  var lineSpacing: CGFloat?
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
     let frames = frames(subviews, width: proposal.width ?? .infinity)
@@ -27,7 +29,7 @@ struct Flow: Layout {
       if size.width > width { size = view.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
       if x > 0, x + size.width > width {
         x = 0
-        y += lineHeight + spacing
+        y += lineHeight + (lineSpacing ?? spacing)
         lineHeight = 0
       }
       frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))

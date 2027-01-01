@@ -52,6 +52,11 @@ final class SavesList {
   private(set) var opening: OwnSave.ID?
   private(set) var notOpened: (save: OwnSave.ID, message: String)?
 
+  /// The save last asked about removing from the list, without the editor. Kept after the answer, so
+  /// that the words don't vanish before the alert does, and for the reason if it can't be removed.
+  private(set) var removal: SaveEdit?
+  var isAskingToRemove = false
+
   var hasMore: Bool { pages?.last?.cursor != nil }
   var isLoadingMore: Bool { isLoading && wanted > (pages?.count ?? wanted) }
 
@@ -251,6 +256,8 @@ final class SavesList {
     isLoading = false
     opening = nil
     notOpened = nil
+    removal = nil
+    isAskingToRemove = false
     // If the server ended the sign-in, someone may be in the middle of a note. They can sign in again
     // from the editor and still save it.
     if change == .signedOut { editing = nil }
@@ -264,13 +271,27 @@ final class SavesList {
     session.account?.canWrite == true && save.isFromStrandlinesSource
   }
 
+  /// Whether the list itself is opening or removing a save. It does one at a time.
+  var isWorking: Bool { opening != nil || removal?.isBusy == true }
+
+  func isWorking(on save: OwnSave) -> Bool {
+    opening == save.id || (removal?.isBusy == true && removal?.save.id == save.id)
+  }
+
+  /// Why the last thing asked of a save, from the list, didn't happen.
+  func problem(with save: OwnSave) -> String? {
+    if let notOpened, notOpened.save == save.id { return notOpened.message }
+    return removal?.save.id == save.id ? removal?.problem : nil
+  }
+
   /// Opens the editor with the save as it is now. Another app may have changed it since the list was
   /// loaded, and saving tags replaces them all.
   func edit(_ save: OwnSave) async {
-    guard opening == nil, editing == nil, canChange(save), let account = session.account else { return }
+    guard !isWorking, !isAskingToRemove, editing == nil, canChange(save), let account = session.account else { return }
     let asked = visit
     opening = save.id
     notOpened = nil
+    removal = nil
     do {
       async let suggested: TagsResponse? = try? session.get("/api/tags", query: ["url": save.url])
       let latest = try await find(save)
@@ -324,7 +345,16 @@ final class SavesList {
     close(edit)
   }
 
-  /// Removes the save in the editor, and closes it.
+  /// Asks whether to remove a save, without opening the editor. If the answer is yes, call `remove`
+  /// with `removal`.
+  func askToRemove(_ save: OwnSave) {
+    guard !isWorking, !isAskingToRemove, editing == nil, canChange(save), let account = session.account else { return }
+    notOpened = nil
+    removal = SaveEdit(save, of: account, allTags: [])
+    isAskingToRemove = true
+  }
+
+  /// Removes a save, and closes the editor if it is open there. If that fails, the edit has the reason.
   func remove(_ edit: SaveEdit) async {
     guard !edit.isBusy, await write(edit, "DELETE") else { return }
     changePages { $0.id == edit.save.id ? nil : $0 }
@@ -346,7 +376,7 @@ final class SavesList {
     }
   }
 
-  /// Returns whether it worked. If not, the editor has the reason.
+  /// Returns whether it worked. If not, the edit has the reason.
   private func write(_ edit: SaveEdit, _ method: String, body: EditSaveRequest? = nil) async -> Bool {
     edit.isBusy = true
     edit.problem = nil

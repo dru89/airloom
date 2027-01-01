@@ -72,8 +72,7 @@
       case "PATCH":
         return edit(url.lastPathComponent, try JSONDecoder().decode(Edit.self, from: body))
       case "DELETE":
-        saves.withLock { $0.removeAll { $0.source == "community" && $0.rkey == url.lastPathComponent } }
-        return (204, "")
+        return remove(url.lastPathComponent)
       default:
         return (200, try json(list(query)))
       }
@@ -148,6 +147,17 @@
         set(\.saverDescription, edit.description)
         set(\.saverNote, edit.note)
         if let tags = edit.tags { saves[index].tags = tags }
+        return (204, "")
+      }
+    }
+
+    private func remove(_ rkey: String) -> (status: Int, body: String) {
+      saves.withLock { saves in
+        guard let index = saves.firstIndex(where: { $0.source == "community" && $0.rkey == rkey }) else { return (204, "") }
+        if saves[index].tags.contains("fail") {
+          return (502, #"{"error":"upstream_failed","message":"Your account’s server didn’t answer. Try again in a moment."}"#)
+        }
+        saves.remove(at: index)
         return (204, "")
       }
     }
