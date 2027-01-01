@@ -85,6 +85,7 @@ struct SaveEditView: View {
         }
       }
     }
+    .presentationSizing(.form)
     .interactiveDismissDisabled(edit.wouldLose || edit.isBusy)
     .sheet(isPresented: $isSigningIn) { SignInView(session: session) }
     .onChange(of: session.isSignedIn) { _, isSignedIn in

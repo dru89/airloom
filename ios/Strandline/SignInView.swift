@@ -67,6 +67,7 @@ struct SignInView: View {
         }
       }
     }
+    .presentationSizing(.form)
     .interactiveDismissDisabled(signingIn != nil)
     .onAppear { isTyping = true }
     .onDisappear { suggestions.dismiss() }

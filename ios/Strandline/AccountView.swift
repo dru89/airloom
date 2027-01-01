@@ -37,6 +37,7 @@ struct AccountView: View {
         }
       }
     }
+    .presentationSizing(.form)
     .task { await session.refresh() }
     .onChange(of: session.isSignedIn) { _, isSignedIn in
       if !isSignedIn { dismiss() }
