@@ -6,7 +6,7 @@ Status: draft for review. Terms are defined in [GLOSSARY.md](../GLOSSARY.md).
 
 Learn what atproto makes possible by building a small del.icio.us-style app. It runs on localhost, and the same code can run at `strandline.link`. See [Localhost and hosted](#localhost-and-hosted). It has three features: save links, see links from people you follow on Bluesky, and see which links are popular.
 
-Out of scope for v1: private saves, Spaces, Atmosphere Groups, article text extraction, offline reading and the iOS app. The design keeps room for private saves and iOS where noted.
+Out of scope for v1: private saves, Spaces, Atmosphere Groups, article text extraction, offline reading and the iOS app. The design keeps room for private saves where noted. The iOS app has since been started, in `ios/`.
 
 ## What the network looks like
 
@@ -319,7 +319,7 @@ Totals only, and never who. The server adds one to the day's total for each page
 
 Settings from the environment decide which, all read in `server/settings.ts`. With none, the server is for this machine alone. An `https://` `PUBLIC_URL` makes it hosted.
 
-| | Localhost | Hosted | iOS, later |
+| | Localhost | Hosted | iOS |
 |---|---|---|---|
 | Client | Virtual localhost client | Client metadata at `/oauth-client-metadata.json` | Uses the hosted backend |
 | Authentication | Public client | Confidential client. The key is `OAUTH_PRIVATE_KEY`, and its public half is at `/oauth-jwks.json` | Same as hosted |
@@ -332,7 +332,7 @@ The metadata's address is the client's ID. Changing it, or the key, signs everyo
 
 ## API
 
-JSON only, all under `/api`. The web app has no other way in, so iOS can use the same routes.
+JSON only, all under `/api`. The web app has no other way in, so the iOS app uses the same routes.
 
 | Route | Purpose |
 |---|---|
@@ -379,5 +379,5 @@ One Fly.io machine with 1 GB of memory and a 3 GB volume, always on, in the regi
 
 - **Never two machines.** Only one process may open the databases, so each deploy stops the server for a moment, and there is no spare.
 - Fly checks that pages can be served, and stops sending visitors when they can't. It doesn't use `/api/health`, since old pages are better than none when the stream has stopped. An uptime check outside Fly asks that.
-- Every push to `main` deploys once the checks pass, unless it only changes Markdown files or `docs/`.
+- Every push to `main` deploys once the checks pass, unless it only changes Markdown files, `docs/` or `ios/`.
 - Fly takes a snapshot of the volume each day and keeps 14. Losing `auth.db` signs everyone out and forgets who joined, and `index.db` rebuilds itself.

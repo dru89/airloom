@@ -92,11 +92,19 @@ On the server, it is `fly ssh console -C "node server/hide-cli.ts hide ..."`, or
 
 The live site also has a dashboard in Fly's Grafana. To add it, open https://fly-metrics.net, choose Dashboards, New, then Import, upload `docs/grafana-dashboard.json`, and pick the Prometheus data source. Usage there changes once an hour. Import the file again after changing it.
 
+## The iOS app
+
+`ios/` has an app for iOS 26 or later. It shows popular links and lets you sign in. Open `ios/Strandline.xcodeproj` in Xcode 27 or later, or run its tests:
+
+    xcodebuild test -project ios/Strandline.xcodeproj -scheme Strandline -destination 'platform=iOS Simulator,name=iPhone 17'
+
+Every build uses the live site. To see a debug build with made-up data instead, set `STRANDLINE_STUB` to one of the scenarios in `ios/Strandline/StubServer.swift`. CI doesn't build the app, so run its tests before merging a change to it.
+
 ## Deploying
 
 [docs/runbook.md](docs/runbook.md) has the commands for running the live site: requests from people, spam and outages.
 
-Strandline runs on [Fly.io](https://fly.io), as `fly.toml` describes. Pushing to `main` deploys it once the checks pass, unless only Markdown files or `docs/` changed. To set it up from nothing, with [flyctl](https://fly.io/docs/flyctl/install/) installed:
+Strandline runs on [Fly.io](https://fly.io), as `fly.toml` describes. Pushing to `main` deploys it once the checks pass, unless only Markdown files, `docs/` or `ios/` changed. To set it up from nothing, with [flyctl](https://fly.io/docs/flyctl/install/) installed:
 
     fly auth login
     fly apps create strandline
