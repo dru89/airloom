@@ -93,10 +93,12 @@ struct TagsResponse: Decodable {
   let tags: [TagCount]
 }
 
-/// The page's title isn't among these. The server finds that itself, and a saver's title is one
-/// someone wrote.
+/// Fields that are nil are left out.
 struct NewSaveRequest: Encodable {
   let url: String
+  /// The page's title, as the browser gave it. The server looks for the page's own title first, and
+  /// keeps this as the saver's title, which is public, only if it can't read one.
+  var browserTitle: String?
   var tags: [String]?
   var note: String?
 }

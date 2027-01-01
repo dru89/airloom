@@ -191,7 +191,8 @@ final class NewSave {
 
   private func create() async {
     let request = NewSaveRequest(
-      url: link.url, tags: tags.chosen.isEmpty ? nil : tags.chosen, note: note.trimmed.isEmpty ? nil : note.trimmed)
+      url: link.url, browserTitle: link.title, tags: tags.chosen.isEmpty ? nil : tags.chosen,
+      note: note.trimmed.isEmpty ? nil : note.trimmed)
     let did = session.account?.did
     do {
       try await session.send("POST", "/api/saves", body: request)
