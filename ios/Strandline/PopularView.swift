@@ -8,6 +8,8 @@ struct PopularView: View {
   }
 
   private static let shownLinks = 5
+  private static let buildNumber =
+    Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
 
   @State private var phase = Phase.loading
 
@@ -28,10 +30,14 @@ struct PopularView: View {
       ContentUnavailableView("No popular links right now", systemImage: "link")
     case .loaded(let links):
       List {
-        Section("Popular") {
+        Section {
           ForEach(links.prefix(Self.shownLinks)) { link in
             PopularRow(link: link)
           }
+        } header: {
+          Text("Popular")
+        } footer: {
+          Text("Build \(Self.buildNumber)")
         }
       }
     case .failed(let message):
